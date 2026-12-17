@@ -7,7 +7,8 @@ import type { Piece } from '../src/layout/types';
 import type { Vec2 } from '../src/plan/types';
 import { createStore } from '../src/layout/store';
 import { defaultLayout } from '../src/layout/defaults';
-import { collides, driveWorld, overlapArea, overlapping, type Body, type DriveWorld, type Pose } from '../src/play/sweep';
+import { bodyPoly, collides, driveWorld, overlapArea, overlapping, type Body, type DriveWorld, type Pose } from '../src/play/sweep';
+import type { Solid } from '../src/fit/fit';
 import { ARRIVE, BODY_PRESETS } from '../src/play/constants';
 import { createDoorState } from '../src/play/doorState';
 import { createFrontState } from '../src/play/frontState';
@@ -106,7 +107,8 @@ describe('stepDrive', () => {
   });
 
   it('escapes when a door leaf has closed onto the car', () => {
-    const leaf = { name: 'door', kind: 'leaf' as const, polys: [rect(-500, -20, 500, 20)], lo: 0, hi: 2100 };
+    // the leaf's centre line sits 10 mm behind the car's centre: the car leaves forwards
+    const leaf = { name: 'door', kind: 'leaf' as const, polys: [rect(-500, -30, 500, 10)], lo: 0, hi: 2100 };
     const w = driveWorld(synth([]), [], [leaf]);
     let pose: Pose = { x: 0, z: 0, yaw: 0 };
     expect(collides(person, pose, w)).not.toBeNull();
@@ -172,10 +174,76 @@ describe('overlap never grows (anti-goal #1)', () => {
     expect(Math.abs(end.z)).toBeLessThan(350);
   });
 
+  /**
+   * The review's probe: a long thin body at yaw -40 whose front pokes through a thin solid, its
+   * back-out blocked by a wall just behind its rear. Driving at a far target whose heading creeps
+   * 0.02° a frame must never carry the body's centre to the far side.
+   */
+  function probe(thin: Solid, rearOverlaps: boolean) {
+    const longBody: Body = { key: 'custom', w: 100, d: 2000, h: 1000, label: 'Long' };
+    const start: Pose = { x: 0, z: -600, yaw: -40 };
+    const rearMinZ = Math.min(...bodyPoly(longBody, start).map((v) => v.z));
+    const rearTop = rearOverlaps ? rearMinZ + 10 : rearMinZ - 20;
+    const rear: Solid = { name: 'rear wall', kind: 'wall', polys: [rect(-30000, rearTop - 115, 30000, rearTop)], lo: -1e9, hi: 1e9 };
+    const w: DriveWorld = { solids: [thin, rear], outline: null };
+    const o0 = overlapping(longBody, start, w);
+    expect(o0.solids).toContain(thin);
+    if (rearOverlaps) expect(o0.solids).toContain(rear);
+    const sideOf = (s: Solid, p: Pose) => {
+      const poly = s.polys[0]!;
+      const cz = poly.reduce((a, v) => a + v.z, 0) / poly.length;
+      return Math.sign(p.z - cz);
+    };
+    const sides = o0.solids.map((s) => sideOf(s, start));
+    let pose = start;
+    const frontMax0 = Math.max(...bodyPoly(longBody, start).map((v) => v.z));
+    for (let k = 0; k < 600; k++) {
+      const h = ((-40 + 0.02 * k) * Math.PI) / 180;
+      const target = { x: pose.x - Math.sin(h) * 20000, z: pose.z + Math.cos(h) * 20000, yaw: 0 };
+      pose = stepDrive({ pose, target, keys: { f: 0, turn: 0 } }, longBody, w, 16).pose;
+      o0.solids.forEach((s, i) => expect(sideOf(s, pose)).toBe(sides[i]));
+      // never deeper through the thin solid
+      expect(Math.max(...bodyPoly(longBody, pose).map((v) => v.z))).toBeLessThanOrEqual(frontMax0 + 1e-6);
+      for (const s of overlapping(longBody, pose, w).solids) expect(o0.solids).toContain(s);
+    }
+    // keys too: forward, with a little turn
+    for (let k = 0; k < 200; k++) {
+      pose = stepDrive({ pose, target: null, keys: { f: 1, turn: k % 7 === 0 ? 1 : 0 } }, longBody, w, 16).pose;
+      o0.solids.forEach((s, i) => expect(sideOf(s, pose)).toBe(sides[i]));
+    }
+  }
+
+  it('probe: a thin wall poked through cannot be crossed by creeping rotation and forward driving', () => {
+    probe({ name: 'wall', kind: 'wall', polys: [rect(-30000, 0, 30000, 115)], lo: -1e9, hi: 1e9 }, false);
+  });
+  it('probe: the same with the rear wall also overlapped (two-solid start)', () => {
+    probe({ name: 'wall', kind: 'wall', polys: [rect(-30000, 0, 30000, 115)], lo: -1e9, hi: 1e9 }, true);
+  });
+  it('probe: a door leaf poked through cannot be crossed either', () => {
+    probe({ name: 'door', kind: 'leaf', polys: [rect(-30000, 0, 30000, 40)], lo: 0, hi: 2100 }, false);
+  });
+  it('a body straddling a leaf can only leave towards the side its centre is on', () => {
+    const leaf: Solid = { name: 'door', kind: 'leaf', polys: [rect(-2000, -20, 2000, 20)], lo: 0, hi: 2100 };
+    const w: DriveWorld = { solids: [leaf], outline: null };
+    // centre 50 mm on the -z side: it may not drive through to +z
+    let pose: Pose = { x: 0, z: -50, yaw: 0 };
+    for (let i = 0; i < 100; i++) pose = stepDrive({ pose, target: { x: 0, z: 3000, yaw: 0 }, keys: { f: 0, turn: 0 } }, person, w, 16).pose;
+    expect(pose.z).toBeLessThan(0);
+    // backing away is fine
+    for (let i = 0; i < 30; i++) pose = stepDrive({ pose, target: null, keys: { f: -1, turn: 0 } }, person, w, 16).pose;
+    expect(collides(person, pose, w)).toBeNull();
+    expect(pose.z).toBeLessThanOrEqual(-245);
+  });
+
   it('freePose does not pop the car across a wall it straddles', () => {
-    // body z -165..285 covers the whole 115 mm wall: neither side is reachable without crossing it
+    // body z -165..285 covers the whole 115 mm wall: it may only leave on the side its centre
+    // is on (the wall's mid line is z = 57.5), whichever side is nearer
     const w = driveWorld(synth([rect(-3000, 0, 3000, 115)]), [], []);
-    expect(freePose(person, { x: 0, z: 60, yaw: 0 }, w)).toBeNull();
+    expect(freePose(person, { x: 0, z: 60, yaw: 0 }, w)!.z).toBeGreaterThanOrEqual(340);
+    expect(freePose(person, { x: 0, z: 55, yaw: 0 }, w)!.z).toBeLessThanOrEqual(-225);
+    // walled in behind on that side too: nothing reachable
+    const boxed = driveWorld(synth([rect(-3000, 0, 3000, 115), rect(-3000, 400, 3000, 515)]), [], []);
+    expect(freePose(person, { x: 0, z: 60, yaw: 0 }, boxed)).toBeNull();
     // but a body just clipping the wall's face backs out on its own side
     const p = freePose(person, { x: 0, z: -200, yaw: 0 }, w)!;
     expect(p.z).toBeLessThanOrEqual(-225);

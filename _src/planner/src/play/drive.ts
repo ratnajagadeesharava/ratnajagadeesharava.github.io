@@ -14,14 +14,15 @@ import { doorHinge } from '../fit/fronts';
 import type { Pointer } from '../interact/pointer';
 import type { Store } from '../layout/store';
 import type { Piece } from '../layout/types';
-import type { Plan } from '../plan/types';
+import type { Plan, Vec2 } from '../plan/types';
 import type { Viewer } from '../render/renderer';
 import { createCarMesh } from './carMesh';
 import { ARRIVE, BODY_LABELS, BODY_PRESETS, CAR_SPEED, CAR_TURN, SUBSTEP } from './constants';
 import { holdLatch, type DoorState } from './doorState';
 import type { FrontState } from './frontState';
 import { bodyText, hudText, type Narrowest } from './hud';
-import { collides, driveWorld, moveBody, overlapArea, overlapping, sideGaps, type Body, type DriveWorld, type Pose } from './sweep';
+import { bodyPoly, clipArea, collides, driveWorld, moveBody, overlapping, sideGaps, type Body, type DriveWorld, type Pose } from './sweep';
+import { convexOverlap } from '../fit/geometry';
 import { createTrail } from './trail';
 
 export type { Body, Pose } from './sweep';
@@ -87,23 +88,91 @@ export function mainDoorInside(plan: Plan): Pose {
   return { x: c.x + h.open.x * INSIDE, z: c.z + h.open.z * INSIDE, yaw: yawToward(h.open.x, h.open.z) };
 }
 
-/** Area change (mm²) that counts as a real change, not rounding. */
-const AREA_EPS = 0.5;
 const YAW_STEP = 5;
+/** Depth change (mm) that counts as a real decrease, not rounding. */
+const DEPTH_EPS = 0.01;
+const TINY = 1e-6;
+
+const dot = (v: Vec2, n: Vec2) => v.x * n.x + v.z * n.z;
+const minDot = (poly: Vec2[], n: Vec2) => poly.reduce((m, v) => Math.min(m, dot(v, n)), Infinity);
+const maxDot = (poly: Vec2[], n: Vec2) => poly.reduce((m, v) => Math.max(m, dot(v, n)), -Infinity);
+
+/** One overlapped solid polygon, with the exit direction fixed when the overlap was found. */
+interface Track {
+  /** Unit exit normal: from the polygon towards the side the body's centre was on. */
+  n: Vec2;
+  /** Polygon's far extent along n, and its centroid's position along n. */
+  top: number;
+  mid: number;
+  /** Current penetration: how far the body must still move along n to clear the polygon. */
+  depth: number;
+  /** The centre started strictly on the exit side (false only for a dead-centre start). */
+  strict: boolean;
+}
+
+/**
+ * The exit direction for a polygon the body overlaps: among the polygon's edge normals whose
+ * side the body's centre is on, the one with the least penetration (an SAT minimum translation
+ * restricted to the centre's side). A body centred exactly on it takes the shallowest axis.
+ */
+function track(poly: Vec2[], body: Vec2[], centre: Vec2): Track {
+  const cen = { x: poly.reduce((a, v) => a + v.x, 0) / poly.length, z: poly.reduce((a, v) => a + v.z, 0) / poly.length };
+  for (const strict of [true, false]) {
+    let best: Track | null = null;
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i]!;
+      const q = poly[(i + 1) % poly.length]!;
+      const len = Math.hypot(q.x - p.x, q.z - p.z);
+      if (len === 0) continue;
+      for (const sgn of [1, -1]) {
+        const n = { x: (sgn * (q.z - p.z)) / len, z: (sgn * -(q.x - p.x)) / len };
+        const side = dot(centre, n) - dot(cen, n);
+        if (strict ? side <= TINY : side < -TINY) continue;
+        const top = maxDot(poly, n);
+        const depth = top - minDot(body, n);
+        if (!best || depth < best.depth) best = { n, top, mid: dot(cen, n), depth, strict };
+      }
+    }
+    if (best) return best;
+  }
+  return { n: { x: 0, z: 1 }, top: maxDot(poly, { x: 0, z: 1 }), mid: cen.z, depth: Infinity, strict: false };
+}
 
 /**
  * A move that starts overlapping something (a carried piece placed where it does not fit, a door
- * leaf closed onto the car). It never enters a solid it was not already in, and it never digs
- * deeper: each substep must strictly shrink the overlap with walls, pieces, obstacles, fronts
- * and the outside, and must not grow the overlap with door leaves (a leaf moved onto the car,
- * so sliding out of it either way is fair). Once clear, the rest of the move is a normal
- * moveBody. `free` says whether the end pose overlaps nothing.
+ * leaf closed onto the car). Per overlapped polygon (walls, pieces, fronts and leaves alike) the
+ * exit side is fixed at the start: the side the body's centre is on. Every substep must
+ *  - enter no solid the body was not already in,
+ *  - keep the centre on each polygon's exit side,
+ *  - not deepen any polygon's penetration along its fixed exit normal (one polygon's gain can
+ *    never pay for another's loss), and not grow the part outside the outline,
+ *  - and strictly reduce at least one of them; otherwise the car stays still.
+ * Once clear, the rest of the move is a normal moveBody. `free` says whether the end pose
+ * overlaps nothing.
  */
 export function escapeMove(body: Body, from: Pose, to: Pose, w: DriveWorld): { pose: Pose; hit: Solid | null; free: boolean } {
   const set = overlapping(body, from, w);
   if (!set.solids.length && !set.outside) return { ...moveBody(body, from, to, w), free: true };
-  const rest: DriveWorld = { solids: w.solids.filter((s) => !set.solids.includes(s)), outline: set.outside ? null : w.outline };
-  let area = overlapArea(body, from, w, set);
+  const poly0 = bodyPoly(body, from);
+  const c0 = { x: from.x, z: from.z };
+  const tracks: Track[] = [];
+  const rest: Solid[] = [];
+  for (const s of w.solids) {
+    if (!set.solids.includes(s)) {
+      rest.push(s);
+      continue;
+    }
+    const keep: Vec2[][] = [];
+    for (const sp of s.polys) {
+      if (convexOverlap(poly0, sp)) tracks.push(track(sp, poly0, c0));
+      else keep.push(sp);
+    }
+    if (keep.length) rest.push({ ...s, polys: keep });
+  }
+  const restWorld: DriveWorld = { solids: rest, outline: set.outside ? null : w.outline };
+  const outsideOf = (poly: Vec2[]) => (set.outside && w.outline ? Math.max(0, body.w * body.d - clipArea(w.outline, poly)) : 0);
+  let outside = outsideOf(poly0);
+
   const dx = to.x - from.x;
   const dz = to.z - from.z;
   const dyaw = shortestTurn(from.yaw, to.yaw);
@@ -113,6 +182,26 @@ export function escapeMove(body: Body, from: Pose, to: Pose, w: DriveWorld): { p
   const sy = dyaw / steps;
   let pose = { ...from };
   let hit: Solid | null = set.solids[0] ?? null;
+
+  /** New depths if `t` is allowed, else null. */
+  const judge = (t: Pose): { depths: number[]; outside: number } | null => {
+    const bp = bodyPoly(body, t);
+    let better = false;
+    const depths: number[] = [];
+    for (const tr of tracks) {
+      const side = dot(t, tr.n) - tr.mid;
+      if (tr.strict ? side <= TINY : side < -TINY) return null;
+      const d = tr.top - minDot(bp, tr.n);
+      if (d > Math.max(tr.depth, 0) + TINY) return null;
+      if (tr.depth > 0 && d < tr.depth - DEPTH_EPS) better = true;
+      depths.push(d);
+    }
+    const out = outsideOf(bp);
+    if (out > outside + TINY) return null;
+    if (out < outside - DEPTH_EPS) better = true;
+    return better ? { depths, outside: out } : null;
+  };
+
   for (let i = 0; i < steps; i++) {
     const tries: Pose[] = [];
     for (const y of sy === 0 ? [pose.yaw] : [pose.yaw + sy, pose.yaw]) {
@@ -121,16 +210,16 @@ export function escapeMove(body: Body, from: Pose, to: Pose, w: DriveWorld): { p
     }
     let moved = false;
     for (const t of tries) {
-      const blocker = collides(body, t, rest);
+      const blocker = collides(body, t, restWorld);
       if (blocker) {
         hit ??= blocker;
         continue;
       }
-      const a = overlapArea(body, t, w, set);
-      const fixedOk = area.fixed > AREA_EPS ? a.fixed < area.fixed - AREA_EPS : a.fixed <= AREA_EPS;
-      if (!fixedOk || a.leaf > area.leaf + AREA_EPS) continue;
+      const ok = judge(t);
+      if (!ok) continue;
+      ok.depths.forEach((d, k) => (tracks[k]!.depth = d));
+      outside = ok.outside;
       pose = t;
-      area = a;
       moved = true;
       break;
     }
@@ -145,7 +234,7 @@ export function escapeMove(body: Body, from: Pose, to: Pose, w: DriveWorld): { p
 
 /**
  * The nearest pose (same yaw) within `max` mm that overlaps nothing and that the car can reach
- * by an escapeMove (no crossing a wall or leaf it straddles), or null.
+ * by an escapeMove (never across a wall or leaf its centre is not already past), or null.
  */
 export function freePose(body: Body, p: Pose, w: DriveWorld, max = PLACE_MAX): Pose | null {
   if (!collides(body, p, w)) return p;
