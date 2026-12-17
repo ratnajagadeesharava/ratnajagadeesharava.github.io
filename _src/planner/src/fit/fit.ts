@@ -3,6 +3,7 @@ import type { Piece } from '../layout/types';
 import { doorSwings, flatOutline, wallFootprints } from '../plan/derive';
 import { DOOR_H, TIGHT } from '../plan/constants';
 import { convexOverlap, pointInPolygon, rayPolygon } from './geometry';
+import { frontZones } from './fronts';
 
 export type FitState = 'ok' | 'tight' | 'hit';
 
@@ -103,7 +104,7 @@ export interface Solid {
  * Everything a body can bump into, as height-banded solids. Floor coverings are left out.
  * Door swings are listed only with `swings: true` (they block furniture, not bodies).
  */
-export function collectSolids(world: FitWorld, pieces: Piece[], opts: { exclude?: string; swings?: boolean } = {}): Solid[] {
+export function collectSolids(world: FitWorld, pieces: Piece[], opts: { exclude?: string; swings?: boolean; openFronts?: Set<string> } = {}): Solid[] {
   const out: Solid[] = [];
   for (const w of world.walls) out.push({ name: 'wall', kind: 'wall', polys: [w.poly], lo: -WALL_TOP, hi: WALL_TOP });
   for (const o of world.obstacles)
@@ -116,9 +117,15 @@ export function collectSolids(world: FitWorld, pieces: Piece[], opts: { exclude?
   for (const q of pieces) {
     if (q.id === opts.exclude || isCovering(q)) continue;
     out.push({ name: q.name, kind: 'piece', polys: pieceFootprints(q), lo: q.elevation, hi: q.elevation + Math.max(q.h, THIN) });
+    if (opts.openFronts?.has(q.id)) {
+      const polys = frontZones(q);
+      if (polys.length) out.push({ name: frontName(q), kind: 'front', polys, lo: q.elevation, hi: q.elevation + Math.max(q.h, THIN) });
+    }
   }
   return out;
 }
+
+const frontName = (q: Piece) => `${q.name} ${q.front?.kind === 'drawers' ? 'drawers' : 'doors'}`;
 
 const rangesOverlap = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) > 0;
 
@@ -169,6 +176,32 @@ export function checkPiece(
   }
   if (state === 'ok') {
     for (const e of solids) if (e.kind !== 'wall' && e.kind !== 'swing' && hits(e)) { state = 'hit'; reason = `hits ${e.name}`; break; }
+  }
+
+  // Open fronts: this piece's own zones, then other pieces' zones reaching this piece.
+  if (state === 'ok') {
+        const own = frontZones(p);
+    if (own.length) {
+      const [zl, zh] = [lo, hi];
+      const zhit = (s: Solid) => rangesOverlap(zl, zh, s.lo, s.hi) && own.some((z) => s.polys.some((sp) => convexOverlap(z, sp)));
+      const blocker = solids.find((s) => (s.kind === 'wall' || s.kind === 'swing' || s.kind === 'obstacle' || s.kind === 'piece') && zhit(s));
+      if (blocker) {
+        state = 'hit';
+        reason = `${frontName(p)} hit ${blocker.name}`;
+      }
+    }
+  }
+  if (state === 'ok' && !covering) {
+    for (const q of others) {
+      if (q.id === p.id || isCovering(q)) continue;
+      const zones = frontZones(q);
+      const [zl, zh] = [q.elevation, q.elevation + Math.max(q.h, THIN)] as const;
+      if (zones.length && rangesOverlap(lo, hi, zl, zh) && zones.some((z) => feet.some((f) => convexOverlap(z, f)))) {
+        state = 'hit';
+        reason = `hits ${frontName(q)}`;
+        break;
+      }
+    }
   }
 
   // Rays ignore door swings and anything that does not share the piece's height band.

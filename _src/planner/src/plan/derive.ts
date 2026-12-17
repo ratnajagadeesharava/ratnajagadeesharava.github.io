@@ -101,25 +101,40 @@ export function wallFootprints(plan: Plan): { id: string; poly: Vec2[] }[] {
 }
 
 /**
+ * Where a door's leaf hinges, and the unit vectors of its closed leaf (across the opening) and
+ * fully open leaf (perpendicular to the wall, into the room). Null when the opening has no swing.
+ */
+export function doorHinge(
+  plan: Plan,
+  openingId: string,
+): { hinge: Vec2; closed: Vec2; open: Vec2; width: number; into: RoomId } | null {
+  const o = plan.openings.find((x) => x.id === openingId);
+  if (!o || !o.swing) return null;
+  const w = plan.walls.find((wl) => wl.id === o.wallId);
+  if (!w) return null;
+  const f = wallFrame(w);
+  const h = w.thickness / 2;
+  // which face does the door open towards?
+  const probeL = at(w, f, o.offset, h + FACE_PROBE);
+  const sign = roomAt(plan, probeL) === o.swing.into ? 1 : -1;
+  const hingeAlong = o.swing.hinge === 'start' ? o.offset - o.width / 2 : o.offset + o.width / 2;
+  const hinge = at(w, f, hingeAlong, sign * h);
+  // closed leaf points from the hinge across the opening
+  const closed = o.swing.hinge === 'start' ? f.u : { x: -f.u.x, z: -f.u.z };
+  const open = { x: f.left.x * sign, z: f.left.z * sign };
+  return { hinge, closed, open, width: o.width, into: o.swing.into };
+}
+
+/**
  * Door swings as quarter-circle sectors: the hinge, then 17 arc points (16 segments) from the
  * closed leaf (lying across the opening) to the open leaf (perpendicular to the wall, in the room).
  */
 export function doorSwings(plan: Plan): { id: string; room: RoomId; poly: Vec2[] }[] {
   const out: { id: string; room: RoomId; poly: Vec2[] }[] = [];
   for (const o of plan.openings) {
-    if (!o.swing) continue;
-    const w = plan.walls.find((wl) => wl.id === o.wallId);
-    if (!w) continue;
-    const f = wallFrame(w);
-    const h = w.thickness / 2;
-    // which face does the door open towards?
-    const probeL = at(w, f, o.offset, h + FACE_PROBE);
-    const sign = roomAt(plan, probeL) === o.swing.into ? 1 : -1;
-    const hingeAlong = o.swing.hinge === 'start' ? o.offset - o.width / 2 : o.offset + o.width / 2;
-    const hinge = at(w, f, hingeAlong, sign * h);
-    // closed leaf points from the hinge across the opening
-    const closed = o.swing.hinge === 'start' ? f.u : { x: -f.u.x, z: -f.u.z };
-    const open = { x: f.left.x * sign, z: f.left.z * sign };
+    const d = doorHinge(plan, o.id);
+    if (!d) continue;
+    const { hinge, closed, open } = d;
     const poly: Vec2[] = [hinge];
     for (let i = 0; i <= SWING_SEGMENTS; i++) {
       const t = (i / SWING_SEGMENTS) * (Math.PI / 2);
@@ -130,7 +145,7 @@ export function doorSwings(plan: Plan): { id: string; room: RoomId; poly: Vec2[]
         z: hinge.z + o.width * (c * closed.z + s * open.z),
       });
     }
-    out.push({ id: o.id, room: o.swing.into, poly });
+    out.push({ id: o.id, room: d.into, poly });
   }
   return out;
 }
