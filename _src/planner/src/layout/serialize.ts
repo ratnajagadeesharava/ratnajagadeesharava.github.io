@@ -16,10 +16,12 @@ const num = (x: unknown): number | null => (typeof x === 'number' && Number.isFi
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const hex = (x: unknown): string | null => (typeof x === 'string' && HEX.test(x) ? x.toLowerCase() : null);
 
+/** Collects what a repair pass had to change, for the load warning. */
+interface Notes { repaired: string[] }
+
 function validatePiece(x: unknown): Piece | null {
   if (!isObj(x)) return null;
-  const { id, name, shape } = x;
-  if (typeof id !== 'string' || !id || typeof name !== 'string') return null;
+  const { shape } = x;
   if (typeof shape !== 'string' || !SHAPES.includes(shape as Shape)) return null;
   const w = num(x.w);
   const d = num(x.d);
@@ -28,79 +30,84 @@ function validatePiece(x: unknown): Piece | null {
   const pz = num(x.z);
   if (w === null || d === null || h === null || px === null || pz === null) return null;
   if (w <= 0 || d <= 0 || h < 0) return null;
-  const color = x.color === undefined ? '#888888' : hex(x.color);
-  if (color === null) return null;
-  const rot = x.rot === undefined ? 0 : num(x.rot);
-  const elevation = x.elevation === undefined ? 0 : num(x.elevation);
-  if (rot === null || elevation === null) return null;
-  if (x.locked !== undefined && typeof x.locked !== 'boolean') return null;
+  const rot = num(x.rot) ?? 0;
   const p: Piece = {
-    id,
-    name,
+    id: typeof x.id === 'string' && x.id ? x.id : '',
+    name: typeof x.name === 'string' ? x.name : 'Piece',
     shape: shape as Shape,
     w: clamp(w, 1, MAX_DIM),
     d: clamp(d, 1, MAX_DIM),
     h: clamp(h, 0, MAX_ELEV),
-    color,
+    color: hex(x.color) ?? '#888888',
     x: clamp(px, -MAX_POS, MAX_POS),
     z: clamp(pz, -MAX_POS, MAX_POS),
     rot: ((rot % 360) + 360) % 360,
-    elevation: clamp(elevation, 0, MAX_ELEV),
+    elevation: clamp(num(x.elevation) ?? 0, 0, MAX_ELEV),
     locked: x.locked === true,
   };
-  if (x.arm !== undefined) {
-    if (!isObj(x.arm)) return null;
+  if (isObj(x.arm)) {
     const aw = num(x.arm.w);
     const ad = num(x.arm.d);
-    if (aw === null || ad === null || aw <= 0 || ad <= 0) return null;
-    p.arm = { w: clamp(aw, 1, MAX_DIM), d: clamp(ad, 1, MAX_DIM) };
+    if (aw !== null && ad !== null && aw > 0 && ad > 0) p.arm = { w: clamp(aw, 1, MAX_DIM), d: clamp(ad, 1, MAX_DIM) };
   }
   return p;
 }
 
-/** Shape-checks every field; clamps numbers; drops unknown face ids; migrates version-less input to version 1. */
-export function validateLayout(x: unknown): Layout | null {
+function repairLayout(x: unknown, notes: Notes): Layout | null {
   if (!isObj(x)) return null;
-  if (x.version !== undefined && x.version !== 1) return null;
+  const fix = (what: string) => notes.repaired.push(what);
   const base = defaultLayout(typeof x.name === 'string' && x.name ? x.name : 'Plan A');
-  if (x.name !== undefined && typeof x.name !== 'string') return null;
+  if (x.name !== undefined && typeof x.name !== 'string') fix('name');
+  if (x.version !== undefined && x.version !== 1) fix('version');
 
-  if (!Array.isArray(x.pieces)) return null;
   const pieces: Piece[] = [];
   const seen = new Set<string>();
-  for (const raw of x.pieces) {
+  if (x.pieces !== undefined && !Array.isArray(x.pieces)) fix('pieces');
+  for (const raw of Array.isArray(x.pieces) ? x.pieces : []) {
     const p = validatePiece(raw);
-    if (!p || seen.has(p.id)) return null;
+    if (!p) {
+      fix('a piece was dropped');
+      continue;
+    }
+    if (!p.id || seen.has(p.id)) {
+      const stem = p.id || 'piece';
+      let n = 2;
+      while (seen.has(`${stem}-${n}`)) n++;
+      p.id = `${stem}-${n}`;
+      fix('a piece id was reassigned');
+    }
     seen.add(p.id);
     pieces.push(p);
   }
 
   const wallColors = { ...base.wallColors };
-  if (x.wallColors !== undefined) {
-    if (!isObj(x.wallColors)) return null;
+  if (x.wallColors !== undefined && !isObj(x.wallColors)) fix('wall colours');
+  if (isObj(x.wallColors)) {
     for (const [k, v] of Object.entries(x.wallColors)) {
       if (!FACE_IDS.has(k)) continue;
       const c = hex(v);
-      if (c === null) return null;
-      wallColors[k] = c;
+      if (c === null) fix('a wall colour');
+      else wallColors[k] = c;
     }
   }
 
   let ceilingColor = DEFAULT_CEILING;
   if (x.ceilingColor !== undefined) {
     const c = hex(x.ceilingColor);
-    if (c === null) return null;
-    ceilingColor = c;
+    if (c === null) fix('ceiling colour');
+    else ceilingColor = c;
   }
 
   const floors = { ...base.floors };
-  if (x.floors !== undefined) {
-    if (!isObj(x.floors)) return null;
+  if (x.floors !== undefined && !isObj(x.floors)) fix('floors');
+  if (isObj(x.floors)) {
     for (const [k, v] of Object.entries(x.floors)) {
       if (!ROOM_IDS.has(k)) continue;
-      if (!isObj(v)) return null;
-      const tint = hex(v.tint);
-      if (typeof v.finish !== 'string' || !FINISHES.includes(v.finish as FloorFinish) || tint === null) return null;
+      const tint = isObj(v) ? hex(v.tint) : null;
+      if (!isObj(v) || typeof v.finish !== 'string' || !FINISHES.includes(v.finish as FloorFinish) || tint === null) {
+        fix('a floor');
+        continue;
+      }
       floors[k as RoomId] = { finish: v.finish as FloorFinish, tint };
     }
   }
@@ -108,12 +115,19 @@ export function validateLayout(x: unknown): Layout | null {
   let sunAngle = base.sunAngle;
   if (x.sunAngle !== undefined) {
     const s = num(x.sunAngle);
-    if (s === null) return null;
-    sunAngle = ((s % 360) + 360) % 360;
+    if (s === null) fix('sun angle');
+    else sunAngle = ((s % 360) + 360) % 360;
   }
-  if (x.units !== undefined && x.units !== 'imperial' && x.units !== 'metric') return null;
+  let units: Layout['units'] = 'imperial';
+  if (x.units === 'imperial' || x.units === 'metric') units = x.units;
+  else if (x.units !== undefined) fix('units');
 
-  return { version: 1, name: base.name, pieces, wallColors, ceilingColor, floors, sunAngle, units: x.units ?? 'imperial' };
+  return { version: 1, name: base.name, pieces, wallColors, ceilingColor, floors, sunAngle, units };
+}
+
+/** Repairs per field; null only when the input is not an object. Migrates version-less input to version 1. */
+export function validateLayout(x: unknown): Layout | null {
+  return repairLayout(x, { repaired: [] });
 }
 
 export function exportLayout(l: Layout): Blob {
@@ -134,6 +148,7 @@ export interface Library {
 }
 
 const KEY = 'planner.v1';
+const BAK = 'planner.v1.bak';
 
 function fresh(): Library {
   const l = defaultLayout();
@@ -148,31 +163,51 @@ export function loadLibrary(storage: Storage): { lib: Library; warning: string |
     return { lib: fresh(), warning: 'Saved plans could not be read, so a fresh plan was started.' };
   }
   if (raw === null) return { lib: fresh(), warning: null };
+
+  const backup = () => {
+    try {
+      storage.setItem(BAK, raw!);
+    } catch {
+      /* best effort */
+    }
+  };
   let data: unknown;
   try {
     data = JSON.parse(raw);
   } catch {
-    return { lib: fresh(), warning: 'Saved plans were unreadable, so a fresh plan was started.' };
+    backup();
+    return { lib: fresh(), warning: 'Saved plans were unreadable, so a fresh plan was started. The old data was kept as a backup.' };
   }
   if (!isObj(data) || !isObj(data.layouts)) {
-    return { lib: fresh(), warning: 'Saved plans were not in the expected format, so a fresh plan was started.' };
+    backup();
+    return { lib: fresh(), warning: 'Saved plans were not in the expected format, so a fresh plan was started. The old data was kept as a backup.' };
   }
   const layouts: Record<string, Layout> = {};
+  const notes: Notes = { repaired: [] };
   let dropped = 0;
   for (const [key, v] of Object.entries(data.layouts)) {
-    const l = validateLayout(v);
+    const l = key === '__proto__' ? null : repairLayout(v, notes);
     if (l) layouts[key] = l;
     else dropped++;
   }
   const keys = Object.keys(layouts);
-  if (keys.length === 0) return { lib: fresh(), warning: 'No saved plan was valid, so a fresh plan was started.' };
-  const active = typeof data.active === 'string' && data.active in layouts ? data.active : keys[0]!;
-  return {
-    lib: { active, layouts },
-    warning: dropped ? `${dropped} saved plan${dropped > 1 ? 's were' : ' was'} invalid and dropped.` : null,
-  };
+  const changed = dropped > 0 || notes.repaired.length > 0;
+  if (changed) backup();
+  const parts: string[] = [];
+  if (dropped) parts.push(`${dropped} saved plan${dropped > 1 ? 's were' : ' was'} invalid and dropped`);
+  if (notes.repaired.length) parts.push(`some saved values were repaired (${[...new Set(notes.repaired)].join(', ')})`);
+  const warning = parts.length ? `${parts.join('; ')}. The old data was kept as a backup.` : null;
+  if (keys.length === 0) return { lib: fresh(), warning: warning ?? 'No saved plan was found, so a fresh plan was started.' };
+  const active = typeof data.active === 'string' && Object.hasOwn(layouts, data.active) ? data.active : keys[0]!;
+  return { lib: { active, layouts }, warning };
 }
 
-export function saveLibrary(storage: Storage, lib: Library): void {
-  storage.setItem(KEY, JSON.stringify({ active: lib.active, layouts: lib.layouts }));
+/** Returns an error message, or null on success. Never throws. */
+export function saveLibrary(storage: Storage, lib: Library): string | null {
+  try {
+    storage.setItem(KEY, JSON.stringify({ active: lib.active, layouts: lib.layouts }));
+    return null;
+  } catch (e) {
+    return `Could not save: ${e instanceof Error ? e.message : 'storage unavailable'}`;
+  }
 }

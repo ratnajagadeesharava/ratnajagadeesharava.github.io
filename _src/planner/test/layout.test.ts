@@ -81,6 +81,13 @@ describe('loadLibrary', () => {
     st.setItem('planner.v1', JSON.stringify({ layouts: { A: { pieces: 'x' } } }));
     const { lib, warning } = loadLibrary(st);
     expect(warning).not.toBeNull();
+    expect(lib.layouts.A!.pieces).toEqual([]);
+  });
+  it('a non-object layout is dropped, giving the default library', () => {
+    const st = new MemStorage();
+    st.setItem('planner.v1', JSON.stringify({ layouts: { A: 5 } }));
+    const { lib, warning } = loadLibrary(st);
+    expect(warning).not.toBeNull();
     expect(Object.keys(lib.layouts)).toEqual(['Plan A']);
   });
   it('migrates a version-less layout silently', () => {
@@ -100,9 +107,114 @@ describe('loadLibrary', () => {
   });
 });
 
+describe('repair and robustness', () => {
+  it('repairs cosmetic fields per field and re-ids duplicate pieces', () => {
+    const v = validateLayout({
+      ...defaultLayout(), ceilingColor: 'red', sunAngle: 'x', units: 'cubits', name: 5,
+      floors: { living: { finish: 'lava', tint: 'z' } },
+      wallColors: { 'w1:L': 'nope' },
+      pieces: [piece({ id: 'a' }), piece({ id: 'a' }), 'junk'],
+    })!;
+    expect(v.ceilingColor).toBe('#ffffff');
+    expect(v.sunAngle).toBe(135);
+    expect(v.units).toBe('imperial');
+    expect(v.name).toBe('Plan A');
+    expect(v.pieces).toHaveLength(2);
+    expect(new Set(v.pieces.map((p) => p.id)).size).toBe(2);
+  });
+  it('backs up the raw string when it repaired something', () => {
+    const st = new MemStorage();
+    const raw = JSON.stringify({ layouts: { A: { pieces: 'x' } } });
+    st.setItem('planner.v1', raw);
+    loadLibrary(st);
+    expect(st.getItem('planner.v1.bak')).toBe(raw);
+  });
+  it('does not back up clean data', () => {
+    const st = new MemStorage();
+    saveLibrary(st, loadLibrary(st).lib);
+    loadLibrary(st);
+    expect(st.getItem('planner.v1.bak')).toBeNull();
+  });
+  it('a failing backup write does not throw', () => {
+    const st = new MemStorage();
+    st.setItem('planner.v1', '{bad');
+    st.setItem = (k: string) => { if (k.endsWith('.bak')) throw new Error('full'); };
+    expect(loadLibrary(st).warning).not.toBeNull();
+  });
+  it('active "constructor" falls back to the first layout', () => {
+    const st = new MemStorage();
+    saveLibrary(st, { active: 'Plan A', layouts: { 'Plan A': defaultLayout() } });
+    const o = JSON.parse(st.getItem('planner.v1')!);
+    o.active = 'constructor';
+    st.setItem('planner.v1', JSON.stringify(o));
+    const { lib } = loadLibrary(st);
+    expect(lib.active).toBe('Plan A');
+    expect(typeof lib.layouts[lib.active]).toBe('object');
+  });
+  it('a __proto__ key never corrupts the layouts object', () => {
+    const st = new MemStorage();
+    st.setItem('planner.v1', '{"active":"__proto__","layouts":{"__proto__":' + JSON.stringify(defaultLayout('P')) + ',"B":' + JSON.stringify(defaultLayout('B')) + '}}');
+    const { lib } = loadLibrary(st);
+    expect(Object.getPrototypeOf(lib.layouts)?.name).toBeUndefined();
+    expect(lib.layouts[lib.active]!.pieces).toEqual([]);
+    expect(lib.layouts.B).toBeDefined();
+  });
+  it('getItem throwing gives the default library and a warning', () => {
+    const st = new MemStorage();
+    st.getItem = () => { throw new Error('denied'); };
+    const { lib, warning } = loadLibrary(st);
+    expect(warning).not.toBeNull();
+    expect(lib.layouts[lib.active]).toBeDefined();
+  });
+  it('array and null roots give the default library and a warning', () => {
+    for (const raw of ['[]', 'null']) {
+      const st = new MemStorage();
+      st.setItem('planner.v1', raw);
+      const { lib, warning } = loadLibrary(st);
+      expect(warning).not.toBeNull();
+      expect(lib.layouts[lib.active]).toBeDefined();
+    }
+  });
+  it('saveLibrary returns an error message instead of throwing', () => {
+    const st = new MemStorage();
+    st.setItem = () => { throw new Error('quota'); };
+    const lib = loadLibrary(new MemStorage()).lib;
+    expect(typeof saveLibrary(st, lib)).toBe('string');
+    expect(saveLibrary(new MemStorage(), lib)).toBeNull();
+  });
+});
+
+describe('store extras', () => {
+  it('undo after only history:false sets reverts to the pre-drag state', () => {
+    const s = createStore(withPiece());
+    s.set({ ...s.get(), pieces: [piece({ x: 5 })] }, { history: false });
+    s.set({ ...s.get(), pieces: [piece({ x: 6 })] }, { history: false });
+    expect(s.undo()).toBe(true);
+    expect(s.get().pieces[0]!.x).toBe(1000);
+    expect(s.undo()).toBe(false);
+  });
+  it('a new set clears redo', () => {
+    const s = createStore(defaultLayout());
+    s.set({ ...s.get(), name: 'b' });
+    s.undo();
+    s.set({ ...s.get(), name: 'c' });
+    expect(s.redo()).toBe(false);
+  });
+  it('notifies subscribers on undo and redo', () => {
+    const s = createStore(defaultLayout());
+    s.set({ ...s.get(), name: 'b' });
+    let n = 0;
+    s.subscribe(() => n++);
+    s.undo();
+    s.redo();
+    expect(n).toBe(2);
+  });
+});
+
 describe('validate / import / export', () => {
-  it('rejects a negative width and non-objects', () => {
-    expect(importLayout(JSON.stringify(withPiece({ w: -5 })))).toBeNull();
+  it('drops a piece with a negative width, keeps the layout; rejects non-objects', () => {
+    const l = importLayout(JSON.stringify({ ...withPiece({ w: -5 }), pieces: [piece({ w: -5 }), piece({ id: 'b' })] }));
+    expect(l!.pieces.map((p) => p.id)).toEqual(['b']);
     expect(importLayout('42')).toBeNull();
     expect(importLayout('nope')).toBeNull();
     expect(validateLayout(null)).toBeNull();
