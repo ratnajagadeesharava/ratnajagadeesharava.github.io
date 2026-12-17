@@ -242,10 +242,10 @@ describe('door leaves', () => {
     expect(cur().x).toBe(CX);
   });
 
-  it('in Walk the leaf pick is not used', () => {
+  it('the leaf pick is tried in Walk too', () => {
     view = 'walk';
     canvas.dispatchEvent(pointer('pointerdown', 100, 100));
     canvas.dispatchEvent(pointer('pointerup', 100, 100, { buttons: 0 }));
-    expect(toggled).toEqual([]);
+    expect(toggled).toEqual(['door-master']);
   });
 });

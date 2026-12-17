@@ -10,12 +10,13 @@ import {
   WebGPURenderer,
   type Camera,
 } from 'three/webgpu';
-import type { Plan } from '../plan/types';
+import type { Plan, Vec2 } from '../plan/types';
 import { UNIT8 } from '../plan/unit8';
 import { createOrbit, createTop, type View, type ViewControls, type ViewRig } from '../views/views';
 import { createLights, setInterior, setSunShadows } from './lights';
 import { planBounds } from './shell';
 import { DPR_CAP, pickTier, type Tier } from './tier';
+import type { WalkRig } from '../views/walk';
 
 export { pickTier, type Tier } from './tier';
 export type { View } from '../views/views';
@@ -51,6 +52,8 @@ export interface Viewer {
   onFrame(fn: (dtMs: number) => void): () => void;
   /** Runs after every view switch. */
   onView(fn: (v: View) => void): () => void;
+  /** Extra solids Walk collides with (closed door leaves, plan mm); kept for a Walk not yet loaded. */
+  setWalkSolids(polys: Vec2[][]): void;
 }
 
 /** Longest step an animation takes in one frame (a stalled tab must not jump). */
@@ -192,6 +195,8 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
   });
 
   let viewSeq = 0;
+  let walkSolids: Vec2[][] = [];
+  let walkRig: WalkRig | null = null;
 
   return {
     renderer,
@@ -207,7 +212,8 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
       if (!rig && v === 'walk') {
         try {
           const { createWalk } = await import('../views/walk');
-          rig = rigs.walk ??= createWalk(canvas.parentElement ?? document.body, plan, requestRender);
+          walkRig ??= createWalk(canvas.parentElement ?? document.body, plan, requestRender, walkSolids);
+          rig = rigs.walk ??= walkRig;
           rig.resize(canvas.clientWidth, canvas.clientHeight);
         } catch (err) {
           console.warn('planner: walk mode unavailable', err);
@@ -250,6 +256,10 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
       };
     },
     holds: () => holdCount,
+    setWalkSolids(polys) {
+      walkSolids = polys;
+      walkRig?.setSolids(polys);
+    },
     onFrame(fn) {
       frameFns.add(fn);
       return () => void frameFns.delete(fn);

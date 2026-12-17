@@ -61,7 +61,11 @@ describe('applyMood', () => {
     const c = ctx(defaultLayout());
     applyMood('evening', c);
     const lights = pointLights(c.scene);
-    expect(lights.length).toBe(Math.min(MAX_POINT_LIGHTS, UNIT8.rooms.length));
+    // the balcony is open to the sky: no ceiling light; the 12 indoor rooms each get one
+    const indoor = UNIT8.rooms.filter((r) => r.id !== 'balcony');
+    expect(lights.length).toBe(Math.min(MAX_POINT_LIGHTS, indoor.length));
+    expect(lights.some((l) => l.userData.room === 'balcony')).toBe(false);
+    expect(new Set(lights.map((l) => l.userData.room))).toEqual(new Set(indoor.map((r) => r.id)));
     expect(lights.length).toBeLessThanOrEqual(MAX_POINT_LIGHTS);
     expect(lights.every((l) => l.userData.room)).toBe(true);
     expect(lights.some((l) => l.castShadow)).toBe(false);

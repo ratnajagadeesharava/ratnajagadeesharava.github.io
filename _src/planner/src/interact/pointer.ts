@@ -41,7 +41,7 @@ export interface PointerContext {
   world: FitWorld;
   furniture: Furniture;
   overlays: Overlays;
-  /** Door leaves: in Top and Orbit a click on a leaf toggles that door (tried before pieces). */
+  /** Door leaves: a click on a leaf toggles that door (tried before pieces; the pick returns a leaf only when nothing is in front of it). */
   doors?: { pick(ev: { clientX: number; clientY: number }): string | null; toggle(id: string): void };
   /** Where key and blur events are heard; defaults to window (tests pass a stand-in). */
   win?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
@@ -156,7 +156,8 @@ export function attachPointer({ viewer, store, world, furniture, overlays, doors
     // the same pointer pressing again means its last pointerup was swallowed
     if (press && ev.pointerId === press.pointerId) abandon();
     if (!enabled || press || ev.button !== 0 || !ev.isPrimary) return;
-    const door = viewer.view() !== 'walk' ? doors?.pick(ev) : null;
+    // the pick is occlusion-aware: a piece or wall in front of a leaf wins
+    const door = doors?.pick(ev) ?? null;
     if (door) {
       // the view still orbits if this turns into a drag
       press = { id: null, door, pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, offset: null, moved: false };

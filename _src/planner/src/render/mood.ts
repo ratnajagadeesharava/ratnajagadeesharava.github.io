@@ -3,7 +3,7 @@
  *
  * Day: the shadowed sun and hemisphere fill, a sky gradient dome, AgX tone mapping.
  * Evening: a low, warm dusk light in the sun's direction; one warm (CEILING_LIGHT_K) point light
- * per room near the ceiling, plus one at the top of each `glow` piece, at most MAX_POINT_LIGHTS
+ * per indoor room (not the balcony) near the ceiling, plus one at the top of each `glow` piece, at most MAX_POINT_LIGHTS
  * in all (rooms first, none casting shadows); emissive discs on the ceiling; lamps glow; lower
  * exposure and a dusk dome.
  *
@@ -100,9 +100,14 @@ function roomCentre(r: Room): Vec2 {
   return { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 };
 }
 
+/** Rooms with a ceiling light: every room but the balcony, which is open to the sky. */
+function litRooms(plan: Plan): Room[] {
+  return plan.rooms.filter((r) => r.id !== 'balcony');
+}
+
 /** The lamps that get a light: the slots left after the rooms, in layout order. */
 function lampPieces(plan: Plan, layout: Layout): Piece[] {
-  const slots = Math.max(0, MAX_POINT_LIGHTS - Math.min(plan.rooms.length, MAX_POINT_LIGHTS));
+  const slots = Math.max(0, MAX_POINT_LIGHTS - Math.min(litRooms(plan).length, MAX_POINT_LIGHTS));
   return layout.pieces.filter((p) => p.glow).slice(0, slots);
 }
 
@@ -128,7 +133,7 @@ function buildEvening(ctx: MoodContext): void {
   const group = new Group();
   group.name = 'evening-lights';
   // the largest rooms first, so a cap would drop the smallest
-  const rooms = [...plan.rooms]
+  const rooms = litRooms(plan)
     .map((r) => ({ r, c: roomCentre(r), area: Math.abs(areaOf(r.poly)) }))
     .sort((a, b) => b.area - a.area)
     .slice(0, MAX_POINT_LIGHTS);

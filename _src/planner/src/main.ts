@@ -16,7 +16,7 @@ import { mountLayouts, showBanner } from './ui/layouts';
 import { buildFitWorld } from './fit/fit';
 import type { Piece } from './layout/types';
 import { applyMood, loadMood, saveMood, syncMoodPieces, type Mood } from './render/mood';
-import { createDoorLeaves } from './render/doors';
+import { attachWalkDoorPick, createDoorLeaves } from './render/doors';
 import { createDoorState, nearestDoor, roomName } from './play/doorState';
 import { createFrontState } from './play/frontState';
 import { DOOR_H } from './plan/constants';
@@ -98,10 +98,17 @@ async function main(): Promise<void> {
   // ---- doors and fronts: session state, animated under a viewer hold
   const doors = createDoorState(UNIT8, viewer);
   const fronts = createFrontState(viewer);
-  const leaves = createDoorLeaves(viewer, UNIT8, doors);
+  // pieces (and their open fronts) and the walls hide a leaf behind them from the pointer
+  const leaves = createDoorLeaves(viewer, UNIT8, doors, () => [shell.walls, ...furniture.root.children]);
+  // Walk collides with every leaf that is not fully open
+  const syncWalkLeaves = () => viewer.setWalkSolids(doors.leaves(UNIT8).flatMap((s) => s.polys));
+  syncWalkLeaves();
   viewer.scene.add(leaves.root);
   viewer.onFrame((dt) => {
-    if (doors.tick(dt)) leaves.sync();
+    if (doors.tick(dt)) {
+      leaves.sync();
+      syncWalkLeaves();
+    }
     if (fronts.tick(dt)) furniture.syncFronts(store.get(), fronts.progress);
   });
   // a view switch (Walk entry included) finishes any animation at once, releasing its hold
@@ -109,7 +116,10 @@ async function main(): Promise<void> {
     doors.settle();
     fronts.settle();
   });
-  doors.onChange(() => leaves.sync());
+  doors.onChange(() => {
+    leaves.sync();
+    syncWalkLeaves();
+  });
   fronts.onChange(() => furniture.syncFronts(store.get(), fronts.progress));
   // a layout switch (or import) starts with every door and front closed
   const resetLayout = store.reset.bind(store);
@@ -129,6 +139,7 @@ async function main(): Promise<void> {
     const at = h ? { x: h.hinge.x + (h.open.x * h.width) / 2, z: h.hinge.z + (h.open.z * h.width) / 2, y: DOOR_H } : { x: 0, z: 0, y: DOOR_H };
     overlays.flash(`${roomName(UNIT8, id)} door can only open ${stoppedAt}°`, at, blocker ? [blocker] : []);
   };
+  attachWalkDoorPick(stage, viewer, leaves.pick, toggleDoor);
   const pointer = attachPointer({ viewer, store, world, furniture, overlays, doors: { pick: leaves.pick, toggle: toggleDoor } });
   furniture.syncFurniture(store.get());
   store.subscribe((l) => {

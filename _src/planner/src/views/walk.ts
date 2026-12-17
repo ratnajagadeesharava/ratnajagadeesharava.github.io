@@ -14,7 +14,7 @@ import { EYE_H } from '../plan/constants';
 import { flatOutline, wallFootprints } from '../plan/derive';
 import type { Plan, Vec2 } from '../plan/types';
 import { WALK_PICK, type ViewRig, type WalkPickDetail } from './views';
-import { resolveMove, walkStart, walkWorld } from './walkCollision';
+import { resolveMove, walkStart, walkWorld, withSolids } from './walkCollision';
 
 const M = 1 / 1000;
 /** Walking and hurrying speeds, mm/s. */
@@ -35,11 +35,17 @@ const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
 const isEditable = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => void): ViewRig {
-  const world = walkWorld(
+export interface WalkRig extends ViewRig {
+  /** Extra solids on top of the walls and obstacles (closed door leaves); replaces the last set. */
+  setSolids(polys: Vec2[][]): void;
+}
+
+export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => void, extra: Vec2[][] = []): WalkRig {
+  const base = walkWorld(
     [...wallFootprints(plan).map((w) => w.poly), ...plan.obstacles.filter((o) => o.height > 0).map((o) => o.poly)],
     flatOutline(plan),
   );
+  let world = withSolids(base, extra);
   const start = walkStart(plan);
   let pos: Vec2 = resolveMove(start.pos, { x: 0, z: 0 }, world);
 
@@ -76,7 +82,7 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
   };
   /** Asks the Paint section's picker for the wall at a point (null: the centre dot). */
   const pick = (at: WalkPickDetail) =>
-    layer.dispatchEvent(new CustomEvent<WalkPickDetail>(WALK_PICK, { detail: at, bubbles: true }));
+    layer.dispatchEvent(new CustomEvent<WalkPickDetail>(WALK_PICK, { detail: at, bubbles: true, cancelable: true }));
 
   const look = new PointerLockControls(cam, layer);
   look.enabled = false;
@@ -256,6 +262,9 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
   return {
     camera: cam,
     controls,
+    setSolids(polys) {
+      world = withSolids(base, polys);
+    },
     resize(w, h) {
       cam.aspect = w / Math.max(1, h);
       cam.updateProjectionMatrix();

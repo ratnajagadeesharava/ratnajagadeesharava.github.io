@@ -2,7 +2,7 @@
  * Door leaves: one mesh (one draw) per door, a light oak slab with its handles merged in, hinged at the
  * jamb on the side the door swings into. sync() turns each leaf to its DoorState angle.
  */
-import { BoxGeometry, type BufferGeometry, Group, Mesh, Raycaster, Vector2 } from 'three/webgpu';
+import { BoxGeometry, type BufferGeometry, Group, Mesh, type Object3D, Raycaster, Vector2 } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { doorHinge } from '../fit/fronts';
 import type { Plan } from '../plan/types';
@@ -10,6 +10,7 @@ import type { DoorState } from '../play/doorState';
 import { LEAF_THICK } from '../play/constants';
 import { surfaceMaterial } from './furniture';
 import type { Viewer } from './renderer';
+import { WALK_PICK, type WalkPickDetail } from '../views/views';
 
 const M = 1 / 1000;
 const LEAF_COLOR = '#d9bf98';
@@ -43,7 +44,11 @@ function leafGeometry(width: number, height: number): BufferGeometry {
   return g;
 }
 
-export function createDoorLeaves(viewer: Viewer, plan: Plan, doors: DoorState): DoorLeaves {
+/**
+ * `occluders` (pieces, walls) are raycast with the leaves: a leaf is picked only when it is the
+ * nearest thing under the pointer.
+ */
+export function createDoorLeaves(viewer: Viewer, plan: Plan, doors: DoorState, occluders: () => Object3D[] = () => []): DoorLeaves {
   const root = new Group();
   root.name = 'door-leaves';
   const material = surfaceMaterial(LEAF_COLOR, 'wood');
@@ -87,8 +92,35 @@ export function createDoorLeaves(viewer: Viewer, plan: Plan, doors: DoorState): 
       const rect = viewer.dom.getBoundingClientRect();
       ndc.set(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(ndc, viewer.camera());
-      const hit = raycaster.intersectObjects([...leaves.values()].map((l) => l.mesh), false)[0];
-      return hit ? (hit.object.userData.doorId as string) : null;
+      const hit = raycaster.intersectObjects([...[...leaves.values()].map((l) => l.mesh), ...occluders()], false)[0];
+      return (hit?.object.userData.doorId as string | undefined) ?? null;
     },
   };
+}
+
+/**
+ * Walk's centre-dot click and touch tap (WALK_PICK, sent by its input layer) try the door leaves
+ * first: a hit toggles that door and marks the event handled, so the wall picker skips it.
+ * Listens in the capture phase on `target` (an ancestor of the layer), ahead of the wall picker.
+ */
+export function attachWalkDoorPick(
+  target: EventTarget,
+  viewer: Pick<Viewer, 'view' | 'dom'>,
+  pick: (ev: { clientX: number; clientY: number }) => string | null,
+  toggle: (id: string) => void,
+): void {
+  target.addEventListener(
+    WALK_PICK,
+    (ev) => {
+      if (viewer.view() !== 'walk') return;
+      const at = (ev as CustomEvent<WalkPickDetail>).detail;
+      const rect = viewer.dom.getBoundingClientRect();
+      const id = pick({ clientX: at?.clientX ?? rect.left + rect.width / 2, clientY: at?.clientY ?? rect.top + rect.height / 2 });
+      if (!id) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggle(id);
+    },
+    { capture: true },
+  );
 }

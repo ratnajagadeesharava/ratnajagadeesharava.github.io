@@ -178,7 +178,8 @@ export function attachWallPicker(viewer: Viewer, shell: Shell, furniture: Furnit
 
   // Walk's input layer covers the canvas and sends its clicks and taps here
   (canvas.parentElement ?? canvas).addEventListener(WALK_PICK, (ev) => {
-    if (viewer.view() !== 'walk') return;
+    // a door leaf under the dot took this pick (render/doors.ts attachWalkDoorPick)
+    if (viewer.view() !== 'walk' || ev.defaultPrevented) return;
     const at = (ev as CustomEvent<WalkPickDetail>).detail;
     const rect = canvas.getBoundingClientRect();
     pickAt(at?.clientX ?? rect.left + rect.width / 2, at?.clientY ?? rect.top + rect.height / 2);

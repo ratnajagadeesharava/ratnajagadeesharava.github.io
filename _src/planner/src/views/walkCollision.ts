@@ -40,6 +40,12 @@ export function walkWorld(solids: Vec2[][], outline: Vec2[]): WalkWorld {
   };
 }
 
+/** The same world plus more solids (closed door leaves); the base world is not changed. */
+export function withSolids(w: WalkWorld, extra: Vec2[][]): WalkWorld {
+  if (!extra.length) return w;
+  return { solids: [...w.solids, ...walkWorld(extra, w.outline).solids], outline: w.outline };
+}
+
 /** Closest point to p on the polygon's boundary, and its distance. */
 function closestOnBoundary(p: Vec2, poly: Vec2[]): { c: Vec2; d: number } {
   let best = { c: poly[0]!, d: Infinity };
