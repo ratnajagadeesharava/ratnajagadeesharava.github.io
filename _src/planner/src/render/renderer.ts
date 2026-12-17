@@ -37,6 +37,8 @@ export interface Viewer {
   controls(): OrbitControls;
   /** Frames drawn since start (render-on-demand check). */
   frames(): number;
+  /** Runs after every drawn frame (HTML overlays follow the camera here). Returns an unsubscribe. */
+  onRender(fn: () => void): () => void;
 }
 
 /** Camera movement below these (metres, radians) is not worth a frame. */
@@ -93,6 +95,7 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
 
   let dirty = true;
   let frames = 0;
+  const afterRender = new Set<() => void>();
   const requestRender = () => {
     dirty = true;
   };
@@ -142,6 +145,7 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
     lastZoom = cam.zoom;
     renderer.render(scene, cam);
     frames++;
+    for (const fn of afterRender) fn();
   });
 
   return {
@@ -166,5 +170,9 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
     view: () => view,
     controls: () => active.controls,
     frames: () => frames,
+    onRender(fn) {
+      afterRender.add(fn);
+      return () => void afterRender.delete(fn);
+    },
   };
 }

@@ -185,3 +185,41 @@ body {
     bottom: 16px;
   }
 }
+
+/* ---- fit labels (positioned from 3D each frame by overlays.ts) ------------ */
+.fit-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.fit-label,
+.fit-chip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font: 500 11px/1.5 var(--mono);
+  white-space: nowrap;
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg-card) 85%, transparent);
+  border: 1px solid var(--border);
+  will-change: transform;
+}
+
+.fit-chip {
+  margin-top: -18px;
+  font-family: var(--font);
+  font-size: 12px;
+  border-color: currentColor;
+}
+
+.fit-chip[data-state='tight'] {
+  color: #fbbf24;
+}
+
+.fit-chip[data-state='hit'] {
+  color: #f87171;
+}
