@@ -12,7 +12,10 @@ import {
   Color,
   DoubleSide,
   ExtrudeGeometry,
+  Float32BufferAttribute,
   Group,
+  LineBasicNodeMaterial,
+  LineSegments,
   Mesh,
   MeshStandardNodeMaterial,
   Shape,
@@ -37,6 +40,8 @@ export interface Shell {
   setCeiling(hex: string, visible: boolean): void;
   setFloor(room: RoomId, finish: FloorFinish, tint: string): void;
   roomAt(p: Vec2): RoomId | null;
+  /** Show or hide the neighbouring-context footprints (slab and outline). */
+  setContextVisible(on: boolean): void;
   /** Everything above, in one group to add to the scene. */
   root: Group;
 }
@@ -48,7 +53,10 @@ const THRESHOLD = '#d9d4cc';
 const OBSTACLE = '#d2d2d2';
 const SLAB = '#b9b6ae';
 const PLINTH = '#55555f';
-const CONTEXT = '#888888';
+/** Neighbouring corridor / lobby: a mid-light warm grey, flat on the ground. */
+const CONTEXT = '#a9a49b';
+const CONTEXT_EDGE = '#6f6b64';
+const CONTEXT_T = 15;
 const GLASS = '#bcd6e4';
 /** Door architraves (light oak) and window frames. */
 const DOOR_FRAME = '#cdb08a';
@@ -390,18 +398,33 @@ export function buildShell(plan: Plan, layout: Layout, onChange: () => void = ()
     root.add(plinth);
   }
 
-  // ---- neighbouring massing, for orientation only
+  // ---- neighbouring context: flat floor-level footprints, for orientation only
+  const contextParts: (Mesh | LineSegments)[] = [];
   if (plan.context.length) {
-    const g = mergeGeometries(plan.context.map((poly) => prism(poly, 0, plan.ceiling)));
+    const g = mergeGeometries(plan.context.map((poly) => prism(poly, 0, CONTEXT_T)));
     if (g) {
-      const m = new Mesh(
-        g,
-        new MeshStandardNodeMaterial({ color: CONTEXT, transparent: true, opacity: 0.4, depthWrite: false, roughness: 1, metalness: 0 }),
-      );
+      const m = new Mesh(g, new MeshStandardNodeMaterial({ color: CONTEXT, roughness: 0.95, metalness: 0 }));
       m.name = 'context';
-      m.renderOrder = 1;
+      m.castShadow = false;
+      m.receiveShadow = true;
       root.add(m);
+      contextParts.push(m);
     }
+    const pts: number[] = [];
+    const y = (CONTEXT_T + 1) * M;
+    for (const poly of plan.context) {
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i]!;
+        const b = poly[(i + 1) % poly.length]!;
+        pts.push(a.x * M, y, a.z * M, b.x * M, y, b.z * M);
+      }
+    }
+    const lg = new BufferGeometry();
+    lg.setAttribute('position', new Float32BufferAttribute(pts, 3));
+    const outline = new LineSegments(lg, new LineBasicNodeMaterial({ color: CONTEXT_EDGE }));
+    outline.name = 'context-outline';
+    root.add(outline);
+    contextParts.push(outline);
   }
 
   return {
@@ -442,6 +465,10 @@ export function buildShell(plan: Plan, layout: Layout, onChange: () => void = ()
         m.material = floorMaterial(finish, tint);
         old.dispose();
       }
+      onChange();
+    },
+    setContextVisible(on) {
+      for (const o of contextParts) o.visible = on;
       onChange();
     },
     roomAt(p) {

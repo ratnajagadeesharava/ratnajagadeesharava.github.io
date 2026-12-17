@@ -3,9 +3,28 @@ import type { BufferAttribute } from 'three/webgpu';
 import { defaultLayout } from '../src/layout/defaults';
 import { UNIT8 } from '../src/plan/unit8';
 import { buildShell, darker } from '../src/render/shell';
-import { Color } from 'three/webgpu';
+import { Box3, Color, type Mesh } from 'three/webgpu';
 
 describe('buildShell', () => {
+  it('renders the neighbouring context as flat, opaque, shadowless footprints with an outline', () => {
+    const onChange = vi.fn();
+    const shell = buildShell(UNIT8, defaultLayout(), onChange);
+    const ctx = shell.root.getObjectByName('context') as Mesh;
+    const outline = shell.root.getObjectByName('context-outline')!;
+    expect(ctx).toBeDefined();
+    expect(outline).toBeDefined();
+    const box = new Box3().setFromObject(ctx);
+    expect(box.max.y - box.min.y).toBeLessThanOrEqual(0.02);
+    expect(ctx.castShadow).toBe(false);
+    expect((ctx.material as { transparent: boolean }).transparent).toBe(false);
+    shell.setContextVisible(false);
+    expect(ctx.visible).toBe(false);
+    expect(outline.visible).toBe(false);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    shell.setContextVisible(true);
+    expect(ctx.visible && outline.visible).toBe(true);
+  });
+
   it('keeps every painted face pending until the next upload, and asks for a frame', () => {
     const onChange = vi.fn();
     const shell = buildShell(UNIT8, defaultLayout(), onChange);
