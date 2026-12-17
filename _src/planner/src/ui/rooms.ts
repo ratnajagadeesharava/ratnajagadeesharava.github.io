@@ -54,7 +54,24 @@ export function formatArea(mm2: number, units: Units): string {
   return units === 'imperial' ? `${sqft} · ${m2}` : `${m2} · ${sqft}`;
 }
 
-/** Renders the room list into `root`, replacing what was there. */
+/**
+ * What the room list shows, minus the selection: membership, names, colours, free areas
+ * (to the mm²) and units. Same signature → the existing list can stay.
+ */
+export function statsSignature(stats: RoomStat[], units: Units): string {
+  return `${units}|${stats.map((s) => `${s.id}:${Math.round(s.free)}:${s.pieces.map((p) => `${p.id}/${p.name}/${p.color}`).join(',')}`).join(';')}`;
+}
+
+export function roomsSignature(plan: Plan, layout: Layout): string {
+  return statsSignature(roomStats(plan, layout), layout.units);
+}
+
+const shown = new WeakMap<HTMLElement, string>();
+
+/**
+ * Renders the room list into `root`. It is rebuilt only when what it shows changes; a
+ * selection change just moves aria-current. Keyboard focus on a piece survives a rebuild.
+ */
 export function renderRooms(
   root: HTMLElement,
   plan: Plan,
@@ -62,26 +79,41 @@ export function renderRooms(
   selected: string | null,
   onPick: (pieceId: string) => void,
 ): void {
-  const items = roomStats(plan, layout).map((s) => {
+  const stats = roomStats(plan, layout);
+  const sig = statsSignature(stats, layout.units);
+  if (shown.get(root) !== sig) {
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    const focusId = active instanceof HTMLElement && root.contains(active) ? (active.dataset.piece ?? null) : null;
+    build(root, stats, layout.units, onPick);
+    shown.set(root, sig);
+    if (focusId) root.querySelector<HTMLElement>(`[data-piece="${CSS.escape(focusId)}"]`)?.focus();
+  }
+  for (const b of root.querySelectorAll<HTMLElement>('[data-piece]')) {
+    if (b.dataset.piece === selected) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
+  }
+}
+
+function build(root: HTMLElement, stats: RoomStat[], units: Units, onPick: (pieceId: string) => void): void {
+  const items = stats.map((s) => {
     const pieces = s.pieces.length
       ? el(
           'ul',
           { class: 'room-pieces' },
           s.pieces.map((p) =>
             el('li', {}, [
-              el(
-                'button',
-                { type: 'button', class: 'linkish', 'aria-current': p.id === selected ? 'true' : null, onclick: () => onPick(p.id) },
-                [el('span', { class: 'swatch', style: `background:${p.color}` }), p.name || 'Piece'],
-              ),
+              el('button', { type: 'button', class: 'linkish', 'data-piece': p.id, onclick: () => onPick(p.id) }, [
+                el('span', { class: 'swatch', style: `background:${p.color}` }),
+                p.name || 'Piece',
+              ]),
             ]),
           ),
         )
       : null;
     return el('li', { class: 'room' }, [
       el('div', { class: 'room-head' }, [el('strong', {}, [s.name])]),
-      el('div', { class: 'room-area' }, [formatArea(s.area, layout.units)]),
-      el('div', { class: 'room-free' }, [`Free ${formatArea(s.free, layout.units)}`]),
+      el('div', { class: 'room-area' }, [formatArea(s.area, units)]),
+      el('div', { class: 'room-free' }, [`Free ${formatArea(s.free, units)}`]),
       pieces,
     ]);
   });

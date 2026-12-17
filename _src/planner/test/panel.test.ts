@@ -3,7 +3,7 @@ import { UNIT8 } from '../src/plan/unit8';
 import { polygonArea, roomArea, wallFaces } from '../src/plan/derive';
 import { defaultLayout, DEFAULT_WALL } from '../src/layout/defaults';
 import type { Piece } from '../src/layout/types';
-import { footprintArea, formatArea, roomOfPiece, roomStats } from '../src/ui/rooms';
+import { footprintArea, formatArea, roomOfPiece, roomsSignature, roomStats } from '../src/ui/rooms';
 import { facesInRoom, pushRecent, RECENT_MAX, shellChanges } from '../src/ui/paint';
 import { measureCorners, snapToCorner, SNAP_MM } from '../src/interact/measure';
 import { parseField } from '../src/ui/fields';
@@ -71,6 +71,31 @@ describe('room stats', () => {
     const a = 304.8 * 304.8 * 100;
     expect(formatArea(a, 'imperial')).toBe('100 sq ft · 9.3 m²');
     expect(formatArea(a, 'metric')).toBe('9.3 m² · 100 sq ft');
+  });
+});
+
+describe('rooms list signature', () => {
+  const base = { ...defaultLayout(), pieces: [piece({})] };
+  const sig = roomsSignature(plan, base);
+
+  it('is stable for the same content, and ignores selection-only changes', () => {
+    expect(roomsSignature(plan, { ...base, pieces: [piece({})] })).toBe(sig);
+    // selection lives outside the layout; a history-only copy or a sun change shows nothing new
+    expect(roomsSignature(plan, { ...base, sunAngle: 10 })).toBe(sig);
+  });
+
+  it('changes on rename, recolour, a move to another room, a resize or a unit change', () => {
+    const master = plan.rooms.find((r) => r.id === 'master')!;
+    const mx = master.poly.map((p) => p.x);
+    const mz = master.poly.map((p) => p.z);
+    const inMaster = { x: (Math.min(...mx) + Math.max(...mx)) / 2, z: (Math.min(...mz) + Math.max(...mz)) / 2 };
+    for (const l of [
+      { ...base, pieces: [piece({ name: 'Couch' })] },
+      { ...base, pieces: [piece({ color: '#123456' })] },
+      { ...base, pieces: [piece(inMaster)] },
+      { ...base, pieces: [piece({ w: 1800 })] },
+      { ...base, units: 'metric' as const },
+    ]) expect(roomsSignature(plan, l)).not.toBe(sig);
   });
 });
 
