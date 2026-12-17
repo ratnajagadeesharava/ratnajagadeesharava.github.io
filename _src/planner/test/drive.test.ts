@@ -7,11 +7,11 @@ import type { Piece } from '../src/layout/types';
 import type { Vec2 } from '../src/plan/types';
 import { createStore } from '../src/layout/store';
 import { defaultLayout } from '../src/layout/defaults';
-import { collides, driveWorld, type Body, type Pose } from '../src/play/sweep';
+import { collides, driveWorld, overlapArea, overlapping, type Body, type DriveWorld, type Pose } from '../src/play/sweep';
 import { ARRIVE, BODY_PRESETS } from '../src/play/constants';
 import { createDoorState } from '../src/play/doorState';
 import { createFrontState } from '../src/play/frontState';
-import { createDrive, mainDoorInside, openFrontSolids, stepDrive } from '../src/play/drive';
+import { createDrive, freePose, mainDoorInside, openFrontSolids, stepDrive } from '../src/play/drive';
 import type { Viewer } from '../src/render/renderer';
 import type { Pointer } from '../src/interact/pointer';
 
@@ -117,6 +117,84 @@ describe('stepDrive', () => {
     pose = stepDrive({ pose, target: null, keys: { f: 1, turn: 0 } }, person, w, 100).pose;
     expect(collides(person, pose, w)).toBeNull();
     expect(pose).not.toEqual(before);
+  });
+});
+
+describe('overlap never grows (anti-goal #1)', () => {
+  it('overlapArea measures body ∩ solids and the part outside the outline', () => {
+    const w: DriveWorld = { solids: [{ name: 'wall', kind: 'wall', polys: [rect(0, -1000, 100, 1000)], lo: -1e9, hi: 1e9 }], outline: rect(-1000, -1000, 250, 1000) };
+    const p = { x: 0, z: 0, yaw: 0 }; // body x -300..300, z -225..225
+    const o = overlapping(person, p, w);
+    expect(o.solids.map((x) => x.name)).toEqual(['wall']);
+    expect(o.outside).toBe(true);
+    const a = overlapArea(person, p, w, o);
+    expect(a.fixed).toBeCloseTo(100 * 450 + 50 * 450, 3);
+    expect(a.leaf).toBe(0);
+  });
+
+  /** Random driving from an overlapping start: no new solid, and the fixed overlap never grows. */
+  function fuzz(w: DriveWorld, start: Pose, body: Body, n = 600) {
+    const o0 = overlapping(body, start, w);
+    expect(o0.solids.length).toBeGreaterThan(0);
+    let pose = start;
+    let area = overlapArea(body, pose, w, o0).fixed;
+    let seed = 11;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    for (let i = 0; i < n; i++) {
+      const target = rnd() < 0.5 ? { x: rnd() * 6000 - 3000, z: rnd() * 6000 - 3000, yaw: 0 } : null;
+      const keys = { f: Math.floor(rnd() * 3) - 1, turn: Math.floor(rnd() * 3) - 1 };
+      pose = stepDrive({ pose, target, keys }, body, w, 100).pose;
+      const o = overlapping(body, pose, w);
+      for (const s of o.solids) expect(o0.solids).toContain(s);
+      if (o.outside) expect(o0.outside).toBe(true);
+      const a = overlapArea(body, pose, w, o0).fixed;
+      expect(a).toBeLessThanOrEqual(area + 1e-6);
+      area = a;
+    }
+    return pose;
+  }
+
+  it('a body too wide for a corridor never enters a new solid or digs deeper', () => {
+    const walls = [rect(-515, -3000, -400, 3000), rect(400, -3000, 515, 3000), rect(-3000, 3000, 3000, 3115)];
+    const w = driveWorld(synth(walls), [], [{ name: 'door', kind: 'leaf', polys: [rect(-1500, -800, -1460, 800)], lo: 0, hi: 2100 }]);
+    const wide: Body = { key: 'custom', w: 1000, d: 450, h: 1000, label: 'Wide' };
+    const end = fuzz(w, { x: 0, z: 0, yaw: 0 }, wide);
+    // it never crossed either corridor wall sideways
+    expect(Math.abs(end.x)).toBeLessThan(515);
+  });
+
+  it('a walled-in body stays walled in', () => {
+    // inner 500 x 500: the 600-wide person overlaps the side walls
+    const box = [rect(-350, -350, 350, -250), rect(-350, 250, 350, 350), rect(-350, -350, -250, 350), rect(250, -350, 350, 350)];
+    const w = driveWorld(synth(box), [], []);
+    const end = fuzz(w, { x: 0, z: 0, yaw: 0 }, person);
+    expect(Math.abs(end.x)).toBeLessThan(350);
+    expect(Math.abs(end.z)).toBeLessThan(350);
+  });
+
+  it('freePose does not pop the car across a wall it straddles', () => {
+    // body z -165..285 covers the whole 115 mm wall: neither side is reachable without crossing it
+    const w = driveWorld(synth([rect(-3000, 0, 3000, 115)]), [], []);
+    expect(freePose(person, { x: 0, z: 60, yaw: 0 }, w)).toBeNull();
+    // but a body just clipping the wall's face backs out on its own side
+    const p = freePose(person, { x: 0, z: -200, yaw: 0 }, w)!;
+    expect(p.z).toBeLessThanOrEqual(-225);
+  });
+
+  it('place() into a spot that does not fit says so, and records no narrowest while overlapping', () => {
+    const s = setup();
+    // a body wider than any room: no reachable free pose near the start
+    s.drive.setBody({ key: 'custom', w: 9000, d: 9000, h: 1000, label: 'Huge' });
+    expect(s.drive.blocked()).not.toBeNull();
+    s.drive.enable(true);
+    expect(s.hud.textContent).toContain("Doesn't fit here");
+    s.key('keydown', 'KeyW');
+    for (let i = 0; i < 5; i++) s.frame();
+    expect(s.drive.blocked()).not.toBeNull();
+    expect(s.drive.narrowest()).toBeNull();
+    s.drive.setBody({ key: 'person', ...BODY_PRESETS.person, label: 'Person' });
+    s.drive.resetRun();
+    expect(s.drive.blocked()).toBeNull();
   });
 });
 
