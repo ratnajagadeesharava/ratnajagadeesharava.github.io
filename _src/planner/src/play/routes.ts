@@ -8,7 +8,6 @@
  */
 import { Plane, Raycaster, Vector2, Vector3 } from 'three/webgpu';
 import type { ContextWorld } from '../context/types';
-import { CAR_FLAG, liftFlags, liftPose } from '../context/world';
 import type { FitWorld } from '../fit/fit';
 import { pointInPolygon } from '../fit/geometry';
 import type { Pointer } from '../interact/pointer';
@@ -225,6 +224,8 @@ export function createRoutes(ctx: RoutesContext): Routes {
     const lift = context?.shell.lifts[0];
     if (!p || !context || !lift) return { stopped: !p ? 'Select a piece first' : 'Needs the complete floor' };
     cancel();
+    // only the complete floor needs these (kept out of the public routes chunk)
+    const { CAR_FLAG, DIAGONAL_FLAG, liftFlags, liftPose } = await import('../context/world');
     const me: NonNullable<typeof home> = { name: p.name, flags: liftFlags(p), result: null, out: null, rev: -1, checked: false, resolve: null };
     home = me;
     const end = (out: PlayResult): PlayResult => {
@@ -232,7 +233,9 @@ export function createRoutes(ctx: RoutesContext): Routes {
       render();
       return out;
     };
-    if (me.flags.includes(CAR_FLAG)) return end({ stopped: CAR_FLAG });
+    // flagged as not drivable: shown, and nothing moves
+    const stop = me.flags.find((f) => f === CAR_FLAG || f === DIAGONAL_FLAG);
+    if (stop) return end({ stopped: stop });
     // carried long side first, as through a door (its body is then the piece turned a quarter)
     const lengthwise = p.w > p.d;
     if (!drive.carry(pieceId, { lengthwise })) return end({ stopped: 'Select a piece first' });

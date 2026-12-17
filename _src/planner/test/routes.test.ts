@@ -13,7 +13,7 @@ import { createDoorState } from '../src/play/doorState';
 import { createFrontState } from '../src/play/frontState';
 import { createDrive, presetBody } from '../src/play/drive';
 import type { ContextWorld } from '../src/context/types';
-import { contextWorld, CAR_FLAG, HEIGHT_FLAG } from '../src/context/world';
+import { contextWorld, CAR_FLAG, DIAGONAL_FLAG, HEIGHT_FLAG } from '../src/context/world';
 import { CONTEXT_FIXTURE } from './fixtures/context-fixture';
 import { handleRouteRequest, type RouteMessage, type RouteReply, type RouteRequest } from '../src/play/route';
 import { createRoutes } from '../src/play/routes';
@@ -446,6 +446,7 @@ describe('moving day (fixture shell)', () => {
     const tv = box({ id: 'tv', name: 'Tall shelf', w: 500, d: 400, h: 2200, x: 2000, z: LIVING.z, rot: 30 });
     const s = setup({ pieces: [tv] }, cw());
     const p = s.routes.movingDay('tv');
+    await vi.dynamicImportSettled();
     // the flags are shown before any driving
     expect(s.panel.textContent).toContain('Bring it home · Tall shelf');
     expect(s.panel.textContent).toContain(HEIGHT_FLAG);
@@ -475,6 +476,20 @@ describe('moving day (fixture shell)', () => {
     expect(s.drive.carrying()).toBeNull();
   });
 
+  it('a piece that fits the lift car only on the diagonal is flagged before any drive and not driven', async () => {
+    const pole = box({ id: 'pole', name: 'Mirror', w: 2100, d: 300, h: 1400, x: 2000, z: LIVING.z });
+    const s = setup({ pieces: [pole] }, cw());
+    const before = s.drive.pose();
+    const out = await s.routes.movingDay('pole');
+    expect(out).toEqual({ stopped: DIAGONAL_FLAG });
+    expect(s.panel.textContent).toContain(DIAGONAL_FLAG);
+    expect(s.panel.textContent).not.toContain(CAR_FLAG);
+    expect(s.drive.enabled()).toBe(false);
+    expect(s.drive.carrying()).toBeNull();
+    expect(s.drive.pose()).toEqual(before);
+    expect(s.worker.posted.filter((r) => r.home)).toHaveLength(0);
+  });
+
   it('a sofa fits the car lengthwise but has no room to turn in a 2 m corridor: it says so and is not driven', async () => {
     const sofa = box({ id: 'sofa', name: 'Sofa', w: 2000, d: 900, h: 850, x: 3000, z: 5800 });
     const s = setup({ pieces: [sofa] }, cw());
@@ -490,6 +505,8 @@ describe('moving day (fixture shell)', () => {
     const s = setup({ pieces: [tv] }, cw());
     s.worker.held = [];
     const p = s.routes.movingDay('tv');
+    await vi.dynamicImportSettled();
+    expect(s.worker.held).toHaveLength(1);
     s.store.set({ ...s.store.get(), pieces: [tv, box({ id: 'x', x: 8000, z: 5000 })] });
     s.worker.release([0]);
     expect(await p).toEqual({ stopped: 'Stopped: the layout changed while checking' });

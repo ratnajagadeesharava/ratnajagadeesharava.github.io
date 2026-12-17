@@ -21,6 +21,8 @@ const PROBE = 10;
 
 export const HEIGHT_FLAG = 'Taller than the lift door / main door — must be tilted (not modelled)';
 export const CAR_FLAG = "Doesn't fit inside the lift car";
+/** The car is only ever placed square in the lift car, so a diagonal-only fit is not driven. */
+export const DIAGONAL_FLAG = 'Fits the lift car only on the diagonal — not modelled';
 
 /**
  * The shell's walls (split at their doors) become wall solids; the flat's own walls stay in its
@@ -84,11 +86,16 @@ export function fitsLiftCar(w: number, d: number): 'straight' | 'rotated' | fals
   return false;
 }
 
-/** The Moving day flags for a carried piece (footprint and height only; tilting is not modelled). */
+/**
+ * The Moving day flags for a carried piece (footprint and height only; tilting is not modelled).
+ * CAR_FLAG and DIAGONAL_FLAG mean it is not driven.
+ */
 export function liftFlags(p: { w: number; d: number; h: number }): string[] {
   const out: string[] = [];
   if (p.h > LIFT_DOOR_H || p.h > DOOR_H) out.push(HEIGHT_FLAG);
-  if (!fitsLiftCar(p.w, p.d)) out.push(CAR_FLAG);
+  const fit = fitsLiftCar(p.w, p.d);
+  if (!fit) out.push(CAR_FLAG);
+  else if (fit === 'rotated') out.push(DIAGONAL_FLAG);
   return out;
 }
 

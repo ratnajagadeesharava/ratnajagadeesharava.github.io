@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { UNIT8 } from '../src/plan/unit8';
 import { buildFitWorld } from '../src/fit/fit';
 import { wallFootprints } from '../src/plan/derive';
-import { contextWorld, fitsLiftCar, liftFlags, liftPose, CAR_FLAG, HEIGHT_FLAG } from '../src/context/world';
+import { contextWorld, fitsLiftCar, liftFlags, liftPose, CAR_FLAG, DIAGONAL_FLAG, HEIGHT_FLAG } from '../src/context/world';
 import { loadContext } from '../src/context/load';
 import { buildContextShell, CONTEXT_CAP, CONTEXT_FLOOR, CONTEXT_WALL } from '../src/context/shell';
 import { Color } from 'three/webgpu';
@@ -69,7 +69,10 @@ describe('complete floor (fixture)', () => {
   it('a 2100 x 1400 piece fits the lift car rotated; 2200 x 1400 does not', () => {
     // 2100 long and 1400 high, 300 deep: only turned across the car's diagonal
     expect(fitsLiftCar(2100, 300)).toBe('rotated');
-    expect(liftFlags({ w: 2100, d: 300, h: 1400 })).toEqual([]);
+    // the car is placed square only, so a diagonal-only fit is flagged (and not driven)
+    expect(liftFlags({ w: 2100, d: 300, h: 1400 })).toEqual([DIAGONAL_FLAG]);
+    expect(DIAGONAL_FLAG).toBe('Fits the lift car only on the diagonal — not modelled');
+    expect(liftFlags({ w: 2000, d: 300, h: 1400 })).toEqual([]);
     expect(fitsLiftCar(2200, 300)).toBe(false);
     expect(liftFlags({ w: 2200, d: 300, h: 1400 })).toEqual([CAR_FLAG]);
     expect(CAR_FLAG).toBe("Doesn't fit inside the lift car");
