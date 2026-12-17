@@ -90,6 +90,22 @@ describe('fronts in checkPiece and collectSolids', () => {
     expect(checkPiece(bed, [w], world).reason).toBe('hits Wardrobe drawers');
   });
 
+  it('two facing wardrobes whose doors reach each other both hit', () => {
+    const a = { ...wardrobe, id: 'a', name: 'Left wardrobe' };
+    // front faces 700 mm apart, 600 mm doors each
+    const b = { ...wardrobe, id: 'b', name: 'Right wardrobe', rot: 180, z: 4700 + 700 + 300 };
+    const ra = checkPiece(a, [b], world);
+    const rb = checkPiece(b, [a], world);
+    expect(ra.state).toBe('hit');
+    expect(ra.reason).toBe('Left wardrobe doors hit Right wardrobe doors');
+    expect(rb.state).toBe('hit');
+    expect(rb.reason).toBe('Right wardrobe doors hit Left wardrobe doors');
+    const dr = { ...a, front: { kind: 'drawers' as const } };
+    expect(checkPiece(dr, [b], world).reason).toBe('Left wardrobe drawers hit Right wardrobe doors');
+    // 1300 apart: doors clear
+    expect(checkPiece(a, [{ ...b, z: b.z + 600 }], world).state).not.toBe('hit');
+  });
+
   it('sliding fronts are harmless, and a far bed is fine', () => {
     const s = { ...wardrobe, front: { kind: 'sliding' as const } };
     expect(checkPiece(s, [bed], world).state).not.toBe('hit');

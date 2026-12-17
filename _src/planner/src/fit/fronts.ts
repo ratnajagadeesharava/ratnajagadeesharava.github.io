@@ -4,20 +4,13 @@ import { doorHinge } from '../plan/derive';
 import { DOOR_H } from '../plan/constants';
 import { DRAWER_GAP, LEAF_THICK } from '../play/constants';
 import { convexOverlap } from './geometry';
-import { FLOOR_COVERING_MAX_H, pieceFootprints } from './fit';
+import { FLOOR_COVERING_MAX_H, pieceFootprints, toWorld } from './footprint';
 
 export { doorHinge };
 
 const LEAF_ARC = 16;
 /** Scale that makes the arc polygon circumscribe the circle (never under-sizes it). */
 const ARC_CIRCUM = 1 / Math.cos(Math.PI / 2 / LEAF_ARC / 2);
-
-function toWorld(p: Piece, lx: number, lz: number): Vec2 {
-  const r = (p.rot * Math.PI) / 180;
-  const c = Math.cos(r);
-  const s = Math.sin(r);
-  return { x: p.x + lx * c - lz * s, z: p.z + lx * s + lz * c };
-}
 
 /**
  * Hinge x (local, from the piece centre) and sweep direction (+1 towards +x, -1 towards -x)
