@@ -49,5 +49,5 @@ export const COLUMN_PROJECTION = 75;
 
 /** Eye height for the walk view (5'3"). */
 export const EYE_H = 1600;
-/** A clearance under this is "tight" (brochure sizes may be off by ~3"). */
+/** A clearance under this is "tight" (plan sizes may be off by ~3"). */
 export const TIGHT = 75;

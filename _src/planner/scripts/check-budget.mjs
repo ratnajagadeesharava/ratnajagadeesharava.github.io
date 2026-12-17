@@ -10,7 +10,11 @@ const out = resolve(dirname(fileURLToPath(import.meta.url)), '../../../planner')
 const html = readFileSync(join(out, 'index.html'), 'utf8');
 
 const initial = new Set();
-for (const m of html.matchAll(/(?:src|href)="\/planner\/([^"]+\.js)"/g)) initial.add(m[1]);
+for (const m of html.matchAll(/(?:src|href)="\/?(?:[^"\/]+\/)*?(assets\/[^"]+\.js)"/g)) initial.add(m[1]);
+if (initial.size === 0) {
+  console.error('FAIL: no initial JS files found in planner/index.html (did base or assetsDir change?)');
+  process.exit(1);
+}
 
 const all = [];
 (function walk(d) {

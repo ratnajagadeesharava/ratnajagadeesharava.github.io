@@ -19,7 +19,7 @@ Append `?webgl` to the URL to force the WebGL 2 backend.
 
 ## Bundle size (gzip)
 
-`scripts/check-budget.mjs` runs after the build. It sums the JS referenced by `planner/index.html` (initial load), warns above 350 KB and exits 1 above 450 KB. Lazy chunks are reported separately.
+`scripts/check-budget.mjs` runs after the build. It sums the JS referenced by `planner/index.html` (initial load), warns above 350 KB and exits 1 above 450 KB. Sizes are gzip level 9. Lazy chunks are reported separately.
 
 | Chunk | Kind | gzip |
 | --- | --- | --- |
@@ -30,7 +30,6 @@ Append `?webgl` to the URL to force the WebGL 2 backend.
 
 ## Privacy rules
 
-- Nothing under `_src/planner/reference/` is ever committed (it is git-ignored).
-- No source layout, plan document or identifying detail of the real property may appear in the repo, the built output or this README.
-- Before committing, run `git grep -n -i -f _src/planner/reference/forbidden.txt` and expect no hits.
-- Layout data lives in the app as generic, non-identifying values only.
+In the public repo: the floor plan's room geometry as numbers, the generic "flat 8" position of the unit on a typical-floor plan, and the design/plan docs.
+
+Not in the public repo: the brochure image and any building, block, floor or address identifier. These live in the git-ignored `_src/planner/reference/` folder, which is never committed. Before committing, run `git grep -n -i -f _src/planner/reference/forbidden.txt` and expect no hits.

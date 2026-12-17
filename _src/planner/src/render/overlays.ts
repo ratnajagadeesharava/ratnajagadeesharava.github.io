@@ -29,7 +29,7 @@ import type { Viewer } from './renderer';
 const M = 1 / 1000;
 
 export const FIT_COLOR: Record<FitState, string> = { ok: '#6366f1', tight: '#fbbf24', hit: '#f87171' };
-export const TIGHT_NOTE = 'Tight: brochure sizes may be off by ~3″';
+export const TIGHT_NOTE = 'Tight: plan sizes may be off by ~3″';
 
 /** Outline band width, drawn just outside the footprint (mm). */
 const BAND = 30;
