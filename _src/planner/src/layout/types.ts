@@ -23,6 +23,10 @@ export const DEFAULT_MATERIAL: Readonly<Record<Shape, Material>> = {
 /** Shapes that can carry a front (a bed takes drawers only). */
 export const FRONT_SHAPES: ReadonlySet<Shape> = new Set<Shape>(['box', 'rounded', 'bed']);
 
+/** At most this many routes per layout, with names up to MAX_ROUTE_NAME characters. */
+export const MAX_ROUTES = 50;
+export const MAX_ROUTE_NAME = 80;
+
 export interface Route {
   id: string;
   name: string;

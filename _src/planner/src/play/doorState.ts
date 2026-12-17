@@ -23,7 +23,12 @@ export interface Holder {
 export interface DoorState {
   angle(id: string): number;
   target(id: string): number;
-  /** Opens a closed (or closing) door, closes an open (or opening) one. */
+  /** True while the door is meant to be open: open, opening, or stopped short while opening. */
+  open(id: string): boolean;
+  /**
+   * Opens a closed (or closing) door, closes an open (or opening) one. A leaf stopped short by
+   * the limit keeps its direction: one stopped while closing opens on the next toggle.
+   */
   toggle(id: string, pieces: Piece[]): { stoppedAt: number | null; blocker?: string };
   /** Advances the animation; true while anything moved. */
   tick(dtMs: number): boolean;
@@ -81,6 +86,8 @@ export function createDoorState(plan: Plan, viewer?: Holder): DoorState {
   const ids = plan.openings.filter((o) => o.swing && doorHinge(plan, o.id)).map((o) => o.id);
   const angles = new Map<string, number>(ids.map((id) => [id, 0]));
   const targets = new Map<string, number>(ids.map((id) => [id, 0]));
+  /** Where each toggle meant the leaf to go (targets drop to the stop when a limit holds it). */
+  const wants = new Map<string, number>(ids.map((id) => [id, 0]));
   const subs = new Set<() => void>();
   const latch = holdLatch(viewer);
   const emit = () => subs.forEach((f) => f());
@@ -91,14 +98,18 @@ export function createDoorState(plan: Plan, viewer?: Holder): DoorState {
   return {
     angle: (id) => angles.get(id) ?? 0,
     target: (id) => targets.get(id) ?? 0,
+    open: (id) => (wants.get(id) ?? 0) > 0,
     ids: () => [...ids],
     toggle(id, pieces) {
       if (!angles.has(id)) return { stoppedAt: null };
       let result: { stoppedAt: number | null; blocker?: string } = { stoppedAt: null };
-      if (targets.get(id)! > 0) targets.set(id, 0);
-      else {
+      if (wants.get(id)! > 0) {
+        targets.set(id, 0);
+        wants.set(id, 0);
+      } else {
         const stop = leafStop(plan, id, pieces);
         targets.set(id, stop);
+        wants.set(id, stop);
         if (stop < 90) {
           result = { stoppedAt: stop };
           const b = leafBlocker(plan, id, pieces, stop + 1);
@@ -138,6 +149,7 @@ export function createDoorState(plan: Plan, viewer?: Holder): DoorState {
       for (const id of ids) {
         angles.set(id, 0);
         targets.set(id, 0);
+        wants.set(id, 0);
       }
       latch.off();
       emit();

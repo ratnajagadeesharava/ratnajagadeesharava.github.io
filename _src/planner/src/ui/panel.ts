@@ -1,6 +1,6 @@
 /**
  * The planner's control panel: a 320 px right-hand sidebar, or below 768 px a bottom sheet
- * dragged by its handle. Sections: View, Drive, Units, Add piece, Selected, Paint, Floors, Rooms.
+ * dragged by its handle. Sections: View, Drive, Routes, Units, Add piece, Selected, Paint, Floors, Rooms.
  *
  * Every change goes through the store (with history), and the panel and the shell follow
  * store changes, so undo and redo cover painting, floors, pieces, sun and units.
@@ -43,6 +43,8 @@ export interface PanelContext {
   fronts?: FrontState;
   /** Drive mode, loaded on first use (the play chunk is lazy). */
   drive?: DriveControl;
+  /** Builds the Routes section into its body (lazily, the first time the section opens). */
+  routes?: (body: HTMLElement) => void;
 }
 
 export interface DriveControl {
@@ -169,6 +171,11 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   // ---- Drive
   const driveSec = ctx.drive ? mountDrive(ctx.drive, ctx) : null;
 
+  // ---- Routes: the play chunk fills it in when it first opens
+  const routesBody = el('div');
+  const routesSec = ctx.routes && section('Routes', [routesBody], false);
+  routesSec?.addEventListener('toggle', () => routesSec.open && ctx.routes!(routesBody));
+
   // ---- Units
   const unitName = uid('units');
   const unitRadios = (['imperial', 'metric'] as Units[]).map((u) => {
@@ -200,7 +207,7 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   const roomsBody = el('div');
   const roomsSec = section('Rooms', [roomsBody]);
 
-  const scroll = el('div', { class: 'panel-scroll' }, [...(ctx.top ?? []), viewSec, driveSec?.root, unitsSec, addSec, selSec, paintSec, floorSec, roomsSec]);
+  const scroll = el('div', { class: 'panel-scroll' }, [...(ctx.top ?? []), viewSec, driveSec?.root, routesSec, unitsSec, addSec, selSec, paintSec, floorSec, roomsSec]);
   root.replaceChildren(header, scroll);
 
   // ---- updates, coalesced to one per frame (drags change the store every frame)

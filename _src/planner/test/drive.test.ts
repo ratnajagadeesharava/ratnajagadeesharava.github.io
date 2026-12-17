@@ -353,6 +353,9 @@ function setup() {
   let enabledPointer = true;
   const doors = createDoorState(UNIT8);
   const pointer = { setEnabled: (on: boolean) => (enabledPointer = on), selected: () => 'A', select() {}, onSelect: () => () => {} } as unknown as Pointer;
+  const announce = { textContent: '' } as unknown as HTMLElement;
+  let said = 0;
+  Object.defineProperty(announce, 'textContent', { get: () => (announce as unknown as { t: string }).t ?? '', set: (v: string) => { said++; (announce as unknown as { t: string }).t = v; } });
   const drive = createDrive({
     viewer: stub.viewer,
     store,
@@ -361,13 +364,35 @@ function setup() {
     doors,
     fronts: createFrontState(),
     hud,
+    announce,
     win,
   });
   const key = (type: string, code: string) => win.dispatchEvent(Object.assign(new Event(type), { code, key: code }));
-  return { ...stub, store, drive, doors, win, hud, key, pointerOn: () => enabledPointer };
+  return { ...stub, store, drive, doors, win, hud, announce, said: () => said, key, pointerOn: () => enabledPointer };
 }
 
 describe('createDrive', () => {
+  it('the HUD says how to get out when stuck, and the live region speaks only when that changes', () => {
+    const s = setup();
+    s.drive.enable(true);
+    const h = doorHinge(UNIT8, 'door-main')!;
+    const onWall = { x: h.hinge.x - h.closed.x * 1200 - h.open.x * 50, z: h.hinge.z - h.closed.z * 1200 - h.open.z * 50, yaw: 0 };
+    const before = s.said();
+    s.drive.place(onWall);
+    expect(s.hud.textContent).toContain("Doesn't fit here: outside the flat. Reset or change the body");
+    expect(s.announce.textContent).toBe("Doesn't fit here: outside the flat. Reset or change the body");
+    const n = s.said();
+    expect(n).toBe(before + 1);
+    // frames and HUD refreshes while still stuck say nothing new
+    s.key('keydown', 'KeyW');
+    for (let i = 0; i < 5; i++) s.frame();
+    s.store.set({ ...s.store.get() });
+    expect(s.said()).toBe(n);
+    s.drive.resetRun();
+    expect(s.announce.textContent).toBe('The car is free');
+    expect(s.said()).toBe(n + 1);
+  });
+
   it('carry falls back to person when the carried piece goes away', () => {
     const s = setup();
     expect(s.drive.body().key).toBe('person');

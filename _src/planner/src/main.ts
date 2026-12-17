@@ -23,6 +23,7 @@ import { DOOR_H } from './plan/constants';
 import { doorHinge } from './fit/fronts';
 import type { DriveControl, MoodControl } from './ui/panel';
 import type { Drive } from './play/drive';
+import type { Routes } from './play/routes';
 
 /** Typing in a form field must not switch looks or doors. */
 function isEditable(t: EventTarget | null): boolean {
@@ -157,7 +158,11 @@ async function main(): Promise<void> {
   const driveHud = document.createElement('div');
   driveHud.className = 'drive-hud';
   driveHud.hidden = true;
-  stage.append(driveHud);
+  // says only when the car gets stuck or free (the HUD itself changes every frame)
+  const driveSay = document.createElement('div');
+  driveSay.className = 'sr-only';
+  driveSay.setAttribute('aria-live', 'polite');
+  stage.append(driveHud, driveSay);
   let drive: Drive | null = null;
   let driveLoading: Promise<Drive> | null = null;
   const driveLoaded = new Set<(d: Drive) => void>();
@@ -165,7 +170,7 @@ async function main(): Promise<void> {
     get: () => drive,
     load: () =>
       (driveLoading ??= import('./play/drive').then((m) => {
-        const d = m.createDrive({ viewer, store, world, pointer, doors, fronts, hud: driveHud, context: null });
+        const d = m.createDrive({ viewer, store, world, pointer, doors, fronts, hud: driveHud, announce: driveSay, context: null });
         drive = d;
         driveLoaded.forEach((f) => f(d));
         return d;
@@ -173,10 +178,18 @@ async function main(): Promise<void> {
     onLoad: (fn) => void driveLoaded.add(fn),
   };
 
+  // ---- Routes: built into the panel's Routes section the first time it opens
+  let routes: Routes | null = null;
+  let routesLoading: Promise<Routes> | null = null;
+  const loadRoutes = (body: HTMLElement) =>
+    (routesLoading ??= Promise.all([driveControl.load(), import('./play/routes')]).then(
+      ([d, m]) => (routes = m.createRoutes({ viewer, store, world, drive: d, doors, fronts, panel: body, pointer, beforePick: measure.clear, context: null })),
+    ));
+
   const picker = attachWallPicker(viewer, shell, furniture, measure);
   const panel = document.getElementById('panel');
   const layouts = mountLayouts({ viewer, store, storage, library: lib, bannerHost: stage });
-  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts, drive: driveControl });
+  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts, drive: driveControl, routes: (b) => void loadRoutes(b) });
   viewer.requestRender();
 
   // N switches Day / Evening; in Walk, E opens or closes the door ahead
@@ -241,6 +254,10 @@ async function main(): Promise<void> {
         return drive;
       },
       loadDrive: driveControl.load,
+      /** The routes once the Routes section has been opened, or null. */
+      get routes() {
+        return routes;
+      },
     };
     console.info(`planner: ${viewer.isWebGPU ? 'WebGPU' : 'WebGL2'} backend, ${viewer.tier} tier`);
   }

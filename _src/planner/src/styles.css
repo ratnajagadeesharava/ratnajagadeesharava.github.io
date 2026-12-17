@@ -857,3 +857,56 @@ body {
 #view.driving {
   cursor: crosshair;
 }
+
+/* screen-reader-only text (the drive's stuck / free announcements) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- routes --------------------------------------------------------------- */
+.routes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.route-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.route-head input {
+  flex: 1;
+  min-width: 0;
+}
+
+.route-mark {
+  font: 600 12px/1.3 var(--mono);
+  white-space: nowrap;
+}
+
+/* status colours; dark enough to read on the day panel too */
+.route-ok {
+  color: #16a34a;
+}
+
+.route-tight {
+  color: #d97706;
+}
+
+.route-bad {
+  color: #dc2626;
+}
+
+.route-wait {
+  color: var(--text-dim);
+}

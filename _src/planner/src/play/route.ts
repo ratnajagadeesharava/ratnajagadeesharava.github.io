@@ -9,6 +9,8 @@ export type RouteResult =
 
 export type RouteRequest = {
   rev: number;
+  /** The route this check is for; echoed back. */
+  id?: string;
   world: DriveWorld;
   band: [number, number];
   bounds: Bounds;
@@ -16,7 +18,9 @@ export type RouteRequest = {
   to: Vec2;
   body: Body;
 };
-export type RouteReply = { rev: number; result: RouteResult };
+export type RouteReply = { rev: number; id?: string; result: RouteResult };
+/** What the worker posts back: a result, or the error a check threw. */
+export type RouteMessage = RouteReply | { rev: number; id?: string; error: string };
 
 const NO_FIT = "Doesn't fit";
 
@@ -234,5 +238,14 @@ export function findRoute(g: Grid, names: string[], d: ReturnType<typeof edt>, f
 /** The worker's whole job, kept pure so it can be tested here. */
 export function solveRoute(req: RouteRequest): RouteReply {
   const { grid, names } = rasterize(req.world, req.band, req.bounds);
-  return { rev: req.rev, result: findRoute(grid, names, edt(grid), req.from, req.to, req.body) };
+  return { rev: req.rev, id: req.id, result: findRoute(grid, names, edt(grid), req.from, req.to, req.body) };
+}
+
+/** solveRoute, but an exception becomes an error reply (the caller must never wait forever). */
+export function handleRouteRequest(req: RouteRequest): RouteMessage {
+  try {
+    return solveRoute(req);
+  } catch (err) {
+    return { rev: req?.rev ?? -1, id: req?.id, error: String(err) };
+  }
 }

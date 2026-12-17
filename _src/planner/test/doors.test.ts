@@ -130,12 +130,13 @@ describe('door state', () => {
     expect(stopped).toBeGreaterThan(0);
     expect(stopped).toBeLessThan(90);
     expect(v.holds()).toBe(0);
-    // settle() (view switch) respects it too
+    // a leaf the car stopped while closing opens on the next toggle (no dead end)
+    expect(doors.open('door-master')).toBe(false);
     doors.setLimit(null);
-    doors.toggle('door-master', []); // a part-open door closes first
-    doors.settle();
-    expect(doors.angle('door-master')).toBe(0);
-    doors.toggle('door-master', []); // then opens fully
+    doors.toggle('door-master', []);
+    expect(doors.open('door-master')).toBe(true);
+    expect(doors.target('door-master')).toBe(90);
+    // settle() (view switch) respects the limit too
     doors.settle();
     expect(doors.angle('door-master')).toBe(90);
     doors.setLimit((id, from, to) => leafReach(UNIT8, id, from, to, [car]));

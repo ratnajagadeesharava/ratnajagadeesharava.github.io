@@ -6,6 +6,9 @@
  * The car is session state: its pose never goes into the Layout. While it moves or settles,
  * one viewer hold keeps frames coming; the hold is released once the pose has not changed for
  * 2 frames, and always on enable(false), a view change and dispose().
+ *
+ * play(path) follows a route: it turns on the spot to face each point and drives straight to it,
+ * opening each closed door on the way as the car comes near, under its own hold until it ends.
  */
 import { Plane, Raycaster, Vector2, Vector3 } from 'three/webgpu';
 import type { ContextWorld } from '../context/types';
@@ -18,8 +21,8 @@ import type { Piece } from '../layout/types';
 import type { Plan, Vec2 } from '../plan/types';
 import type { Viewer } from '../render/renderer';
 import { createCarMesh } from './carMesh';
-import { ARRIVE, BODY_LABELS, BODY_PRESETS, CAR_SPEED, CAR_TURN } from './constants';
-import { holdLatch, type DoorState } from './doorState';
+import { ARRIVE, BODY_LABELS, BODY_PRESETS, CAR_SPEED, CAR_TURN, SUBSTEP } from './constants';
+import { holdLatch, roomName, type DoorState } from './doorState';
 import type { FrontState } from './frontState';
 import { bodyText, hudText, type Narrowest } from './hud';
 import { bodyPoly, collides, driveWorld, moveBody, sideGaps, type Body, type DriveWorld, type Pose } from './sweep';
@@ -47,10 +50,20 @@ export interface Drive {
   /** Clears the trail and the narrowest gap, and puts the car back at the start. */
   resetRun(): void;
   place(p: Pose): void;
+  /** The carried piece's id, or null. */
+  carrying(): string | null;
+  /**
+   * Drives the path from its first point (Drive turns on). Ends 'arrived', or stopped with the
+   * reason: "Stuck at <name>", "<Room> door can only open <n>°", or "Stopped" (Esc, a view or
+   * layout change, the user steering, another play).
+   */
+  play(path: Vec2[]): Promise<PlayResult>;
   /** Runs after enable, body, carry and run changes (panel readouts). */
   onChange(fn: () => void): () => void;
   dispose(): void;
 }
+
+export type PlayResult = 'arrived' | { stopped: string };
 
 export interface DriveContext {
   viewer: Viewer;
@@ -60,6 +73,8 @@ export interface DriveContext {
   doors: DoorState;
   fronts: FrontState;
   hud: HTMLElement;
+  /** A visually hidden live region: says when the car gets stuck or free (not every frame). */
+  announce?: HTMLElement;
   context?: ContextWorld | null;
   /** Where key and blur events are heard; defaults to window (tests pass a stand-in). */
   win?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
@@ -132,6 +147,95 @@ export function stepDrive(
 }
 
 /**
+ * One frame of following `path` from point `k`: turn on the spot to face the point, then drive
+ * straight onto it (stepDrive with keys, so it collides exactly as hand driving does), and on to
+ * the next while time is left. k === path.length once the last point is reached.
+ */
+export function stepPath(pose: Pose, path: Vec2[], k: number, body: Body, w: DriveWorld, dtMs: number): { pose: Pose; k: number; hit: Solid | null } {
+  let t = dtMs;
+  for (let guard = 0; t > 1e-6 && k < path.length && guard < 16; guard++) {
+    const p = path[k]!;
+    const dx = p.x - pose.x;
+    const dz = p.z - pose.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.5) {
+      k++;
+      continue;
+    }
+    const want = norm(yawToward(dx, dz));
+    const diff = shortestTurn(pose.yaw, want);
+    const turning = Math.abs(diff) > 1e-6;
+    const need = (turning ? Math.abs(diff) / CAR_TURN : dist / CAR_SPEED) * 1000;
+    const tt = Math.min(t, need);
+    const r = stepDrive({ pose, target: null, keys: turning ? { f: 0, turn: Math.sign(diff) } : { f: 1, turn: 0 } }, body, w, tt);
+    if (r.hit) return { pose: r.pose, k, hit: r.hit };
+    t -= tt;
+    pose = r.pose;
+    // a finished turn or leg lands exactly (the float error is far below a millimetre)
+    if (tt === need) {
+      if (turning) pose = { ...pose, yaw: want };
+      else {
+        pose = { ...pose, x: p.x, z: p.z };
+        k++;
+      }
+    }
+  }
+  return { pose, k, hit: null };
+}
+
+/** Body poses along a path every SUBSTEP, plus turns on the spot at its points; s = distance along. */
+export function pathPoses(path: Vec2[]): { s: number; pose: Pose }[] {
+  const out: { s: number; pose: Pose }[] = [];
+  let s = 0;
+  let yaw: number | null = null;
+  for (let i = 0; i + 1 < path.length; i++) {
+    const a = path[i]!;
+    const b = path[i + 1]!;
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len < 1e-6) continue;
+    const y = yawToward(b.x - a.x, b.z - a.z);
+    if (yaw !== null) {
+      const d = shortestTurn(yaw, y);
+      const n = Math.ceil(Math.abs(d) / 10);
+      for (let j = 1; j < n; j++) out.push({ s, pose: { x: a.x, z: a.z, yaw: yaw + (d * j) / n } });
+    }
+    yaw = y;
+    const n = Math.max(1, Math.ceil(len / SUBSTEP));
+    for (let j = 0; j <= n; j++) out.push({ s: s + (len * j) / n, pose: { x: a.x + ((b.x - a.x) * j) / n, z: a.z + ((b.z - a.z) * j) / n, yaw: y } });
+    s += len;
+  }
+  return out;
+}
+
+/** How far before a door's swing the car asks it to open (it waits there while the leaf moves). */
+const DOOR_AHEAD = 300;
+/** Slack on the near-the-door prefilter (mm). */
+const LEAF_PAD = 50;
+
+/**
+ * The doors a path goes through (its body meets the closed leaf), each with the distance along
+ * the path at which to open it: DOOR_AHEAD before the body first meets any of the leaf's swing.
+ */
+export function pathDoors(plan: Plan, ids: string[], body: Body, poses: { s: number; pose: Pose }[]): { id: string; at: number }[] {
+  const out: { id: string; at: number }[] = [];
+  const R = Math.hypot(body.w, body.d) / 2;
+  for (const id of ids) {
+    const h = doorHinge(plan, id);
+    if (!h) continue;
+    const near = poses.filter((p) => Math.hypot(p.pose.x - h.hinge.x, p.pose.z - h.hinge.z) <= h.width + R + LEAF_PAD);
+    const closed = leafPoly(h, 0);
+    if (!near.some((p) => convexOverlap(bodyPoly(body, p.pose), closed))) continue;
+    const swing = Array.from({ length: 19 }, (_, i) => leafPoly(h, i * 5));
+    const first = near.find((p) => {
+      const b = bodyPoly(body, p.pose);
+      return swing.some((l) => convexOverlap(b, l));
+    });
+    out.push({ id, at: (first?.s ?? 0) - DOOR_AHEAD });
+  }
+  return out;
+}
+
+/**
  * How far door `id`'s leaf gets from angle `from` towards `to` (checked every 1°, so a slow
  * frame cannot jump over anything) before it would overlap one of `blockers`; it stops at the
  * last free step. Blockers the leaf already overlaps where it stands are ignored.
@@ -193,6 +297,17 @@ export function createDrive(ctx: DriveContext): Drive {
   let dw: DriveWorld | null = null;
   let doorSig = '';
   const latch = holdLatch(viewer);
+  /** The route being played, or null. */
+  let run: {
+    path: Vec2[];
+    k: number;
+    poses: { s: number; pose: Pose }[];
+    doors: { id: string; at: number; state: 'ahead' | 'opening' | 'done' }[];
+    pieces: Piece[];
+    hold: { on(): void; off(): void };
+    done: (r: PlayResult) => void;
+  } | null = null;
+  let lastBlocked: string | null = null;
   const subs = new Set<() => void>();
   const emit = () => subs.forEach((f) => f());
 
@@ -233,8 +348,12 @@ export function createDrive(ctx: DriveContext): Drive {
   const blockedNow = () => collides(body, pose, driveWorldNow())?.name ?? null;
   const renderHud = () => {
     const b = blockedNow();
-    // the car stands where it does not fit (placed there): it can only back out
-    hud.textContent = b ? `${bodyText(body, store.get().units)} · Doesn't fit here: ${b}. Drive it clear` : hudText(body, narrow, store.get().units);
+    // the car stands where it does not fit (placed there): it does not move until it is reset,
+    // given another body, or the thing in the way goes
+    const stuck = b ? `Doesn't fit here: ${b}. Reset or change the body` : '';
+    hud.textContent = b ? `${bodyText(body, store.get().units)} · ${stuck}` : hudText(body, narrow, store.get().units);
+    if (b !== lastBlocked && ctx.announce) ctx.announce.textContent = on ? stuck || 'The car is free' : '';
+    lastBlocked = b;
   };
 
   function wake(): void {
@@ -263,26 +382,94 @@ export function createDrive(ctx: DriveContext): Drive {
     saved = null;
   }
 
+  function finish(r: PlayResult): void {
+    const cur = run;
+    if (!cur) return;
+    run = null;
+    cur.hold.off();
+    target = null;
+    cur.done(r);
+  }
+
   function stop(): void {
+    finish({ stopped: 'Stopped' });
     target = null;
     keys.clear();
     touchId = null;
     latch.off();
   }
 
+  /** Distance along the played path to the car. */
+  function along(cur: NonNullable<typeof run>): number {
+    let s = 0;
+    for (let i = 1; i < cur.k && i < cur.path.length; i++) s += Math.hypot(cur.path[i]!.x - cur.path[i - 1]!.x, cur.path[i]!.z - cur.path[i - 1]!.z);
+    const a = cur.path[cur.k - 1];
+    const b = cur.path[cur.k];
+    if (!a || !b) return s;
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len < 1e-6) return s;
+    const t = ((pose.x - a.x) * (b.x - a.x) + (pose.z - a.z) * (b.z - a.z)) / len;
+    return s + Math.max(0, Math.min(len, t));
+  }
+
+  /** Opens the doors the car is coming to; false while it must wait for a leaf (or play ended). */
+  function doorsReady(cur: NonNullable<typeof run>): boolean {
+    const s = along(cur);
+    let wait = false;
+    for (const d of cur.doors) {
+      if (d.state === 'done') continue;
+      if (d.state === 'ahead') {
+        if (s < d.at) continue;
+        if (!doors.open(d.id)) doors.toggle(d.id, store.get().pieces);
+        d.state = 'opening';
+      }
+      if (doors.angle(d.id) !== doors.target(d.id)) {
+        wait = true;
+        continue;
+      }
+      const a = doors.angle(d.id);
+      const h = doorHinge(plan, d.id);
+      if (a < 90 && h) {
+        const leaf = leafPoly(h, a);
+        if (cur.poses.some((p) => convexOverlap(bodyPoly(body, p.pose), leaf))) {
+          finish({ stopped: `${roomName(plan, d.id)} door can only open ${Math.round(a)}°` });
+          return false;
+        }
+      }
+      d.state = 'done';
+    }
+    return !wait;
+  }
+
   function tick(dt: number): void {
-    const w = driveWorldNow();
+    const cur = run;
+    if (cur) {
+      // waiting at a door that is still swinging (or play just ended there)
+      if (!doorsReady(cur)) return;
+      const w = driveWorldNow();
+      const r = stepPath(pose, cur.path, cur.k, body, w, dt);
+      cur.k = r.k;
+      apply(r.pose, w, dt);
+      if (r.hit) finish({ stopped: `Stuck at ${r.hit.name}` });
+      else if (r.k >= cur.path.length) finish('arrived');
+      return;
+    }
     const f = keys.size ? [...keys].reduce((s, k) => s + (KEY_F[k] ?? 0), 0) : 0;
     const turn = keys.size ? [...keys].reduce((s, k) => s + (KEY_TURN[k] ?? 0), 0) : 0;
-    const r = stepDrive({ pose, target, keys: { f: Math.sign(f), turn: Math.sign(turn) } }, body, w, dt);
-    const moved = Math.hypot(r.pose.x - pose.x, r.pose.z - pose.z);
-    if (moved === 0 && r.pose.yaw === pose.yaw) {
+    const w = driveWorldNow();
+    apply(stepDrive({ pose, target, keys: { f: Math.sign(f), turn: Math.sign(turn) } }, body, w, dt).pose, w, dt);
+  }
+
+  /** Takes the frame's new pose: trail, narrowest gap, HUD; settles the hold when nothing moved. */
+  function apply(next: Pose, w: DriveWorld, dt: number): void {
+    const moved = Math.hypot(next.x - pose.x, next.z - pose.z);
+    if (moved === 0 && next.yaw === pose.yaw) {
       if (++still >= SETTLE_FRAMES) latch.off();
       return;
     }
     still = 0;
     latch.on();
-    pose = r.pose;
+    pose = next;
     car.setPose(pose);
     driveTime += dt;
     trail.push(pose.x, pose.z, driveTime);
@@ -312,6 +499,8 @@ export function createDrive(ctx: DriveContext): Drive {
     return { x: hit.x / M, z: hit.z / M, yaw: 0 };
   }
   const aim = (ev: PointerEvent) => {
+    // a hover does not steer a playing route
+    if (run) return;
     const p = floorPoint(ev);
     if (!p) return;
     target = p;
@@ -321,6 +510,8 @@ export function createDrive(ctx: DriveContext): Drive {
   const onDown = (ev: PointerEvent) => {
     if (!on || ev.button !== 0 || !ev.isPrimary) return;
     if (ev.pointerType === 'touch') touchId = ev.pointerId;
+    // the user takes the wheel
+    finish({ stopped: 'Stopped' });
     aim(ev);
   };
   const onMove = (ev: PointerEvent) => {
@@ -350,6 +541,7 @@ export function createDrive(ctx: DriveContext): Drive {
     // arrows nudge furniture outside Drive; here they steer
     ev.preventDefault();
     ev.stopImmediatePropagation();
+    finish({ stopped: 'Stopped' });
     keys.add(ev.code);
     target = null;
     wake();
@@ -383,6 +575,8 @@ export function createDrive(ctx: DriveContext): Drive {
     }),
     store.subscribe((l) => {
       dirty();
+      // the played path was checked against other furniture (or another layout)
+      if (run && l.pieces !== run.pieces) finish({ stopped: 'Stopped: the layout changed' });
       if (carryId) {
         const p = l.pieces.find((q) => q.id === carryId);
         // the carried piece was deleted, undone away or its layout switched out
@@ -413,6 +607,7 @@ export function createDrive(ctx: DriveContext): Drive {
   }
 
   function setBody(b: Body): void {
+    finish({ stopped: 'Stopped' });
     if (b.key !== 'carry') carryId = null;
     body = b;
     car.setBody(b);
@@ -430,6 +625,8 @@ export function createDrive(ctx: DriveContext): Drive {
     if (on) {
       pointer.setEnabled(false);
       remap();
+      // turning on where it is stuck is news
+      lastBlocked = null;
       renderHud();
     } else {
       stop();
@@ -443,7 +640,44 @@ export function createDrive(ctx: DriveContext): Drive {
     emit();
   }
 
+  function play(path: Vec2[]): Promise<PlayResult> {
+    finish({ stopped: 'Stopped' });
+    if (path.length < 2) return Promise.resolve('arrived');
+    enable(true);
+    if (!on) return Promise.resolve({ stopped: 'Play works in Top and Orbit' });
+    keys.clear();
+    target = null;
+    narrow = null;
+    trail.clear();
+    driveTime = 0;
+    const a = path[0]!;
+    const b = path.find((p) => Math.hypot(p.x - a.x, p.z - a.z) > 1e-6) ?? path[1]!;
+    place({ x: a.x, z: a.z, yaw: norm(yawToward(b.x - a.x, b.z - a.z)) });
+    emit();
+    const stuck = blockedNow();
+    if (stuck) return Promise.resolve({ stopped: `Stuck at ${stuck}` });
+    const poses = pathPoses(path);
+    const hold = holdLatch(viewer);
+    hold.on();
+    viewer.requestRender();
+    return new Promise<PlayResult>((done) => {
+      run = {
+        path,
+        k: 1,
+        poses,
+        doors: pathDoors(plan, doors.ids(), body, poses).map((d) => ({ ...d, state: 'ahead' as const })),
+        pieces: store.get().pieces,
+        hold,
+        done: (r) => {
+          emit();
+          done(r);
+        },
+      };
+    });
+  }
+
   function resetRun(): void {
+    finish({ stopped: 'Stopped' });
     narrow = null;
     trail.clear();
     driveTime = 0;
@@ -471,6 +705,8 @@ export function createDrive(ctx: DriveContext): Drive {
       return true;
     },
     pose: () => ({ ...pose }),
+    carrying: () => carryId,
+    play,
     narrowest: () => (narrow ? { ...narrow } : null),
     blocked: blockedNow,
     resetRun,

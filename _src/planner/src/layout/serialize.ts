@@ -1,7 +1,7 @@
 import type { FloorFinish, RoomId } from '../plan/types';
 import { UNIT8 } from '../plan/unit8';
 import { DEFAULT_CEILING, FACE_IDS, defaultLayout } from './defaults';
-import { FRONT_SHAPES } from './types';
+import { FRONT_SHAPES, MAX_ROUTES, MAX_ROUTE_NAME } from './types';
 import type { Front, Layout, Material, Piece, Route, Shape } from './types';
 import { MAX_HEIGHT_MM, MAX_LENGTH_MM } from '../units/length';
 
@@ -44,7 +44,10 @@ function validateRoute(x: unknown): Route | null {
   const tx = num(x.to.x);
   const tz = num(x.to.z);
   if (fx === null || fz === null || tx === null || tz === null) return null;
-  return { id: x.id, name: typeof x.name === 'string' && x.name ? x.name : 'Route', from: { x: fx, z: fz }, to: { x: tx, z: tz } };
+  // the same bounds as piece positions; names as long as the panel's rename field allows
+  const p = (v: number) => clamp(v, -MAX_POS, MAX_POS);
+  const name = typeof x.name === 'string' && x.name ? x.name.slice(0, MAX_ROUTE_NAME) : 'Route';
+  return { id: x.id, name, from: { x: p(fx), z: p(fz) }, to: { x: p(tx), z: p(tz) } };
 }
 
 function validatePiece(x: unknown): Piece | null {
@@ -159,7 +162,7 @@ function repairLayout(x: unknown, notes: Notes): Layout | null {
   if (x.routes !== undefined && !Array.isArray(x.routes)) fix('routes');
   for (const raw of Array.isArray(x.routes) ? x.routes : []) {
     const r = validateRoute(raw);
-    if (!r || routeIds.has(r.id)) {
+    if (!r || routeIds.has(r.id) || routes.length >= MAX_ROUTES) {
       fix('a route was dropped');
       continue;
     }
