@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest';
+import { UNIT8 } from '../src/plan/unit8';
+import { doorHinge, leafStop } from '../src/fit/fronts';
+import { DOOR_H } from '../src/plan/constants';
+import { createDoorState, nearestDoor } from '../src/play/doorState';
+import { createFrontState } from '../src/play/frontState';
+import type { Piece } from '../src/layout/types';
+
+/** A viewer stand-in that counts outstanding holds (each release is idempotent). */
+function viewerStub() {
+  let n = 0;
+  return {
+    hold() {
+      n++;
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        n--;
+      };
+    },
+    holds: () => n,
+  };
+}
+
+const box = (o: Partial<Piece> = {}): Piece => ({
+  id: 'k', name: 'Box', shape: 'box', w: 600, d: 600, h: 800, color: '#888',
+  x: 0, z: 0, rot: 0, elevation: 0, locked: false, ...o,
+});
+
+/** A box standing in the master bedroom door's swing (as in fronts.test.ts). */
+function blocker(): Piece {
+  const h = doorHinge(UNIT8, 'door-master')!;
+  const k = 500 / Math.SQRT2;
+  return box({ x: h.hinge.x + (h.closed.x + h.open.x) * k, z: h.hinge.z + (h.closed.z + h.open.z) * k });
+}
+
+const swingDoors = UNIT8.openings.filter((o) => o.swing).map((o) => o.id);
+
+describe('door state', () => {
+  it('toggle then tick past 400 ms reaches 90; toggling again closes', () => {
+    const doors = createDoorState(UNIT8);
+    expect(doors.angle('door-master')).toBe(0);
+    expect(doors.toggle('door-master', [])).toEqual({ stoppedAt: null });
+    expect(doors.target('door-master')).toBe(90);
+    expect(doors.tick(200)).toBe(true);
+    expect(doors.angle('door-master')).toBeCloseTo(45, 6);
+    doors.tick(250);
+    expect(doors.angle('door-master')).toBe(90);
+    expect(doors.tick(16)).toBe(false);
+    doors.toggle('door-master', []);
+    expect(doors.target('door-master')).toBe(0);
+    doors.tick(401);
+    expect(doors.angle('door-master')).toBe(0);
+  });
+
+  it('a blocking box stops the leaf at leafStop', () => {
+    const doors = createDoorState(UNIT8);
+    const pieces = [blocker()];
+    const stop = leafStop(UNIT8, 'door-master', pieces);
+    expect(stop).toBeLessThan(90);
+    const r = doors.toggle('door-master', pieces);
+    expect(r.stoppedAt).toBe(stop);
+    expect(r.blocker).toBe('k');
+    doors.tick(1000);
+    expect(doors.angle('door-master')).toBe(stop);
+  });
+
+  it('leaves() lists every leaf that is not fully open, as leaf solids up to the door height', () => {
+    const doors = createDoorState(UNIT8);
+    expect(doors.leaves(UNIT8)).toHaveLength(swingDoors.length);
+    doors.toggle('door-master', []);
+    doors.tick(100);
+    // half open still blocks
+    expect(doors.leaves(UNIT8)).toHaveLength(swingDoors.length);
+    doors.tick(1000);
+    const leaves = doors.leaves(UNIT8);
+    expect(leaves).toHaveLength(swingDoors.length - 1);
+    for (const l of leaves) {
+      expect(l.kind).toBe('leaf');
+      expect(l.lo).toBe(0);
+      expect(l.hi).toBe(DOOR_H);
+      expect(l.polys).toHaveLength(1);
+    }
+  });
+
+  it('holds return to 0 after the animation', () => {
+    const v = viewerStub();
+    const doors = createDoorState(UNIT8, v);
+    doors.toggle('door-master', []);
+    doors.toggle('door-bed1', []);
+    expect(v.holds()).toBe(1);
+    doors.tick(200);
+    expect(v.holds()).toBe(1);
+    doors.tick(250);
+    expect(v.holds()).toBe(0);
+    // a door that cannot move at all takes no hold
+    const stuck = box({ ...blocker(), w: 2000, d: 2000 });
+    doors.toggle('door-master', []); // closes
+    doors.tick(500);
+    const r = doors.toggle('door-master', [stuck]);
+    expect(r.stoppedAt).toBe(0);
+    expect(v.holds()).toBe(0);
+  });
+
+  it('holds return to 0 after reset() mid-animation, and settle() finishes at once', () => {
+    const v = viewerStub();
+    const doors = createDoorState(UNIT8, v);
+    doors.toggle('door-master', []);
+    doors.tick(100);
+    expect(v.holds()).toBe(1);
+    doors.reset();
+    expect(v.holds()).toBe(0);
+    expect(doors.angle('door-master')).toBe(0);
+    expect(doors.tick(16)).toBe(false);
+
+    doors.toggle('door-master', []);
+    doors.tick(100);
+    doors.settle();
+    expect(v.holds()).toBe(0);
+    expect(doors.angle('door-master')).toBe(90);
+  });
+
+  it('onChange fires on toggle, completion and reset', () => {
+    const doors = createDoorState(UNIT8);
+    let n = 0;
+    const off = doors.onChange(() => n++);
+    doors.toggle('door-master', []);
+    expect(n).toBe(1);
+    doors.tick(500);
+    expect(n).toBe(2);
+    doors.reset();
+    expect(n).toBe(3);
+    off();
+    doors.toggle('door-master', []);
+    expect(n).toBe(3);
+  });
+
+  it('nearestDoor finds a door within 1200 mm in front of the eye, and none behind', () => {
+    const h = doorHinge(UNIT8, 'door-master')!;
+    const mid = { x: h.hinge.x + h.closed.x * (h.width / 2), z: h.hinge.z + h.closed.z * (h.width / 2) };
+    // stand 800 mm out on the open side, looking at the door
+    const eye = { x: mid.x + h.open.x * 800, z: mid.z + h.open.z * 800 };
+    expect(nearestDoor(UNIT8, eye, { x: -h.open.x, z: -h.open.z })).toBe('door-master');
+    expect(nearestDoor(UNIT8, eye, { x: h.open.x, z: h.open.z })).not.toBe('door-master');
+    const far = { x: mid.x + h.open.x * 1500, z: mid.z + h.open.z * 1500 };
+    expect(nearestDoor(UNIT8, far, { x: -h.open.x, z: -h.open.z })).not.toBe('door-master');
+  });
+});
+
+describe('front state', () => {
+  it('opens and closes over DOOR_ANIM_MS with a hold that is always released', () => {
+    const v = viewerStub();
+    const fronts = createFrontState(v);
+    expect(fronts.isOpen('a')).toBe(false);
+    fronts.toggle('a');
+    expect(fronts.isOpen('a')).toBe(true);
+    expect([...fronts.openIds()]).toEqual(['a']);
+    expect(v.holds()).toBe(1);
+    fronts.tick(200);
+    expect(fronts.progress('a')).toBeCloseTo(0.5, 6);
+    fronts.tick(300);
+    expect(fronts.progress('a')).toBe(1);
+    expect(v.holds()).toBe(0);
+    fronts.toggle('a');
+    expect(fronts.isOpen('a')).toBe(false);
+    fronts.tick(100);
+    fronts.reset();
+    expect(v.holds()).toBe(0);
+    expect(fronts.progress('a')).toBe(0);
+    expect(fronts.openIds().size).toBe(0);
+  });
+});

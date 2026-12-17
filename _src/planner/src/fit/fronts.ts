@@ -18,7 +18,7 @@ const ARC_CIRCUM = 1 / Math.cos(Math.PI / 2 / LEAF_ARC / 2);
  * outward (each pair's two leaves hinge on that pair's outer edges). 3 is a pair on the left
  * (hinged outward) plus one single leaf on the right, hinged on the right edge.
  */
-function leafHinges(w: number, leaves: number): { x: number; dir: 1 | -1 }[] {
+export function leafHinges(w: number, leaves: number): { x: number; dir: 1 | -1 }[] {
   const lw = w / leaves;
   const L = -w / 2;
   const R = w / 2;

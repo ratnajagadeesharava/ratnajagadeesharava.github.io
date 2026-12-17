@@ -23,7 +23,7 @@ import {
 import { checkPiece, pieceFootprints, type FitState, type FitWorld } from '../fit/fit';
 import { doorSwings } from '../plan/derive';
 import type { Vec2 } from '../plan/types';
-import type { Layout } from '../layout/types';
+import type { Layout, Piece } from '../layout/types';
 import { formatLength } from '../units/length';
 import type { Viewer } from './renderer';
 
@@ -60,7 +60,18 @@ export interface Overlays {
   showFit(pieceId: string | null): void;
   /** Re-checks every piece (red outlines on colliding ones), then redraws the selected piece. */
   refreshAll(): void;
+  /**
+   * Shows a reason line at a plan point (mm, at height y mm) and flashes the given pieces red,
+   * for `ms` (default 1 s).
+   */
+  flash(reason: string, at: { x: number; z: number; y: number }, pieceIds: string[], ms?: number): void;
 }
+
+/** The "front" arrow on a selected piece with a front: its length beyond the face and head size, mm. */
+const ARROW_LEN = 260;
+const ARROW_HEAD = 90;
+const ARROW_W = 24;
+const FLASH_MS = 1000;
 
 /** Positions for a band around each polygon, `out` mm outside it, at height y (m). */
 function bandTriangles(polys: Vec2[][], y: number, out: number, dst: number[]): void {
@@ -96,6 +107,24 @@ function bandTriangles(polys: Vec2[][], y: number, out: number, dst: number[]): 
       dst.push(p0.x * M, y, p0.z * M, o1.x * M, y, o1.z * M, o0.x * M, y, o0.z * M);
     }
   }
+}
+
+/** Triangles for an arrow out of the piece's local +z face, at height y (m); returns its tip (mm). */
+function frontArrow(p: Piece, y: number, dst: number[]): Vec2 {
+  const r = (p.rot * Math.PI) / 180;
+  const at = (lx: number, lz: number): Vec2 => ({
+    x: p.x + lx * Math.cos(r) - lz * Math.sin(r),
+    z: p.z + lx * Math.sin(r) + lz * Math.cos(r),
+  });
+  const z0 = p.d / 2 + BAND + 20;
+  const z1 = z0 + ARROW_LEN - ARROW_HEAD;
+  const tipZ = z0 + ARROW_LEN;
+  const w = ARROW_W / 2;
+  const tri = (a: Vec2, b: Vec2, c: Vec2) => dst.push(a.x * M, y, a.z * M, b.x * M, y, b.z * M, c.x * M, y, c.z * M);
+  tri(at(-w, z0), at(w, z0), at(w, z1));
+  tri(at(-w, z0), at(w, z1), at(-w, z1));
+  tri(at(-ARROW_HEAD / 2, z1), at(ARROW_HEAD / 2, z1), at(0, tipZ));
+  return at(0, tipZ + 120);
 }
 
 function norm(v: Vec2): Vec2 {
@@ -180,10 +209,20 @@ export function createOverlays(
   lines.renderOrder = 10;
   lines.frustumCulled = false;
   const setLines = dynamic(lines);
-  root.add(outline, others, lines);
+  const flashMat = new MeshBasicNodeMaterial({ color: FIT_COLOR.hit, side: DoubleSide, depthWrite: false });
+  flashMat.polygonOffset = true;
+  flashMat.polygonOffsetFactor = -3;
+  flashMat.polygonOffsetUnits = -3;
+  const flashMesh = new Mesh(new BufferGeometry(), flashMat);
+  flashMesh.name = 'fit-flash';
+  flashMesh.renderOrder = 6;
+  flashMesh.frustumCulled = false;
+  const setFlash = dynamic(flashMesh);
+  root.add(outline, others, lines, flashMesh);
   setOutline([]);
   setOthers([]);
   setLines([]);
+  setFlash([]);
 
   // ---- HTML labels: four clearances and one status chip
   const layer = document.createElement('div');
@@ -199,7 +238,11 @@ export function createOverlays(
   };
   const clearLabels = [0, 1, 2, 3].map(() => mkLabel('fit-label'));
   const chip = mkLabel('fit-chip');
-  const labels = [...clearLabels, chip];
+  const frontTag = mkLabel('front-tag');
+  frontTag.el.textContent = 'front →';
+  const flashChip = mkLabel('fit-chip');
+  flashChip.el.dataset.state = 'hit';
+  const labels = [...clearLabels, chip, frontTag, flashChip];
 
   const place = () => {
     const w = viewer.dom.clientWidth;
@@ -238,7 +281,7 @@ export function createOverlays(
     if (!p) {
       setOutline([]);
       setLines([]);
-      for (const l of labels) l.on = false;
+      for (const l of labels) if (l !== flashChip) l.on = false;
       place();
       viewer.requestRender();
       return;
@@ -251,6 +294,11 @@ export function createOverlays(
     const pos: number[] = [];
     bandTriangles(feet, (p.elevation + LIFT) * M, BAND, pos);
     if (p.h > 10) bandTriangles(feet, (p.elevation + p.h + 1) * M, BAND / 2, pos);
+    frontTag.on = !!p.front;
+    if (p.front) {
+      const tip = frontArrow(p, (p.elevation + LIFT) * M, pos);
+      frontTag.at.set(tip.x * M, (p.elevation + LIFT) * M, tip.z * M);
+    }
     setOutline(pos);
     outlineMat.color.copy(color.set(FIT_COLOR[fit.state]));
 
@@ -284,8 +332,35 @@ export function createOverlays(
     viewer.requestRender();
   }
 
+  let flashTimer: ReturnType<typeof setTimeout> | null = null;
+  function flash(reason: string, at: { x: number; z: number; y: number }, pieceIds: string[], ms = FLASH_MS): void {
+    const layout = getLayout();
+    const pos: number[] = [];
+    for (const p of layout.pieces) {
+      if (!pieceIds.includes(p.id)) continue;
+      const feet = pieceFootprints(p);
+      bandTriangles(feet, (p.elevation + LIFT) * M, BAND * 1.5, pos);
+      if (p.h > 10) bandTriangles(feet, (p.elevation + p.h + 2) * M, BAND, pos);
+    }
+    setFlash(pos);
+    flashChip.on = true;
+    flashChip.el.textContent = reason;
+    flashChip.at.set(at.x * M, at.y * M, at.z * M);
+    place();
+    viewer.requestRender();
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => {
+      flashTimer = null;
+      setFlash([]);
+      flashChip.on = false;
+      place();
+      viewer.requestRender();
+    }, ms);
+  }
+
   return {
     root,
+    flash,
     showFit,
     refreshAll() {
       const layout = getLayout();

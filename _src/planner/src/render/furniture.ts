@@ -1,22 +1,29 @@
 /**
  * Furniture meshes: one mesh per piece, geometry shared per shape and size, material shared
- * per colour. Meshes match the fit engine's footprints (src/fit/fit.ts pieceFootprints):
+ * per colour, surface and lamp flag. Surfaces are procedural TSL (fabric, wood, metal, plain)
+ * at real scale; box pieces get a small bevel. An open front adds one more mesh for that piece
+ * (its door panels swung out, or its drawers pulled out). Meshes match the fit engine's footprints (src/fit/fit.ts pieceFootprints):
  * w along local x, d along local z (+z = front), base at the piece's elevation, and
  * rotation.y = −rot (rot turns +x towards +z on the plan).
  */
 import {
   BoxGeometry,
   type BufferGeometry,
+  Color,
   CylinderGeometry,
   Group,
   Mesh,
   MeshStandardNodeMaterial,
   Raycaster,
+  type UniformNode,
   Vector2,
 } from 'three/webgpu';
+import { float, mx_noise_float, positionLocal, uniform, vec3 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import type { Layout, Piece } from '../layout/types';
+import { DEFAULT_MATERIAL, FRONT_SHAPES, type Layout, type Material, type Piece } from '../layout/types';
+import { leafHinges } from '../fit/fronts';
+import { DRAWER_GAP } from '../play/constants';
 import type { Viewer } from './renderer';
 
 const M = 1 / 1000;
@@ -26,7 +33,57 @@ const MIN_H = 2;
 const MATTRESS_H = 500;
 const HEADBOARD_D = 60;
 const ROUND_R = 40;
+/** Box pieces' edge bevel. */
+const BEVEL_R = 6;
 const CYL_SEGMENTS = 48;
+/** Front door panels' thickness, and the drawers' inset from the sides. */
+const PANEL_T = 18;
+const DRAWER_INSET = 10;
+
+export const materialOf = (p: Pick<Piece, 'shape' | 'material'>): Material => p.material ?? DEFAULT_MATERIAL[p.shape];
+
+/** 1 in the evening (lamps glow), 0 by day; one uniform shared by every lamp material. */
+const glowLevel = uniform(0);
+
+export function setGlow(on: boolean): void {
+  glowLevel.value = on ? 1 : 0;
+}
+
+/**
+ * A procedural surface at real scale (world units are metres; the pattern follows the piece's
+ * local axes, so wood grain runs along its width).
+ */
+export function surfaceMaterial(color: string, kind: Material, glow = false): MeshStandardNodeMaterial {
+  const tint = uniform(new Color(color)) as UniformNode<'color', Color>;
+  const p = positionLocal;
+  const m = new MeshStandardNodeMaterial({ color, metalness: 0, roughness: 0.7 });
+  switch (kind) {
+    case 'fabric': {
+      const weave = mx_noise_float(p.mul(420)).mul(0.035).add(mx_noise_float(p.mul(38)).mul(0.03));
+      m.colorNode = tint.mul(float(1).add(weave));
+      m.roughnessNode = float(0.9);
+      break;
+    }
+    case 'wood': {
+      const grain = mx_noise_float(vec3(p.x.mul(1.6), p.y.mul(48), p.z.mul(48)));
+      const fine = mx_noise_float(vec3(p.x.mul(9), p.y.mul(320), p.z.mul(320))).mul(0.045);
+      m.colorNode = tint.mul(float(0.9).add(grain.mul(0.12)).add(fine));
+      m.roughnessNode = float(0.55).add(grain.mul(0.06));
+      break;
+    }
+    case 'metal': {
+      const brush = mx_noise_float(vec3(p.x.mul(3), p.y.mul(700), p.z.mul(700)));
+      m.colorNode = tint.mul(float(0.96).add(brush.mul(0.05)));
+      m.metalnessNode = float(0.8);
+      m.roughnessNode = float(0.34).add(brush.mul(0.08));
+      break;
+    }
+    default:
+      m.roughnessNode = float(0.7);
+  }
+  if (glow) m.emissiveNode = tint.mul(glowLevel.mul(1.4));
+  return m;
+}
 
 export interface Furniture {
   /** All piece meshes; add to the scene once. */
@@ -35,6 +92,8 @@ export interface Furniture {
   syncFurniture(layout: Layout): void;
   /** The id of the piece under the pointer, or null. */
   pickPiece(ev: { clientX: number; clientY: number }): string | null;
+  /** Shows each piece's front opened by `progress(id)` (0 hides it). */
+  syncFronts(layout: Layout, progress: (id: string) => number): void;
 }
 
 interface Shared<T> {
@@ -85,9 +144,48 @@ function buildGeometry(p: Piece): BufferGeometry {
       for (const q of parts) q.dispose();
       return g;
     }
-    default:
-      return box(p.w, h, p.d);
+    default: {
+      // a small bevel catches the light on the edges
+      const r = Math.min(BEVEL_R, p.w / 4, p.d / 4, h / 4) * M;
+      return new RoundedBoxGeometry(p.w * M, h * M, p.d * M, 2, r).translate(0, (h / 2) * M, 0);
+    }
   }
+}
+
+/**
+ * The open front of a piece in its local frame (base at y = 0), opened by `t` (0 to 1):
+ * hinged doors swing out up to 90°, drawers slide out up to their depth. Null when nothing shows.
+ */
+export function frontGeometry(p: Piece, t: number): BufferGeometry | null {
+  const f = p.front;
+  if (!f || t <= 0 || !FRONT_SHAPES.has(p.shape) || f.kind === 'sliding') return null;
+  const h = Math.max(p.h, MIN_H);
+  const face = p.d / 2;
+  const parts: BufferGeometry[] = [];
+  if (f.kind === 'drawers') {
+    const body = p.shape === 'bed' ? Math.min(h, MATTRESS_H) : h;
+    const depth = Math.min(f.depth ?? p.d - DRAWER_GAP, p.d);
+    const w = Math.max(p.w - 2 * DRAWER_INSET, 1);
+    const y0 = body * 0.08;
+    const dh = body * 0.84;
+    parts.push(box(w, dh, depth, 0, face - depth / 2 + depth * t + 1, y0));
+  } else if (p.shape !== 'bed') {
+    const leaves = f.leaves ?? 1;
+    const lw = p.w / leaves;
+    const a = (t * Math.PI) / 2;
+    for (const { x, dir } of leafHinges(p.w, leaves)) {
+      const g = new BoxGeometry(lw * M, (h - 10) * M, PANEL_T * M);
+      // the panel's outer face is on the hinge line, so open it stays inside its zone
+      g.translate((dir * lw * M) / 2, ((h - 10) / 2 + 5) * M, (-PANEL_T / 2) * M);
+      g.rotateY(-dir * a);
+      g.translate(x * M, 0, face * M);
+      parts.push(g);
+    }
+  }
+  if (!parts.length) return null;
+  const g = parts.length === 1 ? parts[0]! : mergeGeometries(parts);
+  if (parts.length > 1) for (const q of parts) q.dispose();
+  return g;
 }
 
 export function createFurniture(viewer: Viewer): Furniture {
@@ -111,12 +209,16 @@ export function createFurniture(viewer: Viewer): Furniture {
     return s.value;
   }
 
-  function takeMaterial(color: string): MeshStandardNodeMaterial {
-    let s = materials.get(color);
+  const materialKey = (p: Piece) => `${p.color}|${materialOf(p)}|${p.glow ? 1 : 0}`;
+  const frontMeshes = new Map<string, { mesh: Mesh<BufferGeometry, MeshStandardNodeMaterial>; key: string }>();
+
+  function takeMaterial(p: Piece): MeshStandardNodeMaterial {
+    const key = materialKey(p);
+    let s = materials.get(key);
     if (!s) {
-      s = { value: new MeshStandardNodeMaterial({ color, roughness: 0.75, metalness: 0 }), users: 0 };
-      s.value.userData.key = color;
-      materials.set(color, s);
+      s = { value: surfaceMaterial(p.color, materialOf(p), p.glow), users: 0 };
+      s.value.userData.key = key;
+      materials.set(key, s);
     }
     s.users++;
     return s.value;
@@ -138,7 +240,7 @@ export function createFurniture(viewer: Viewer): Furniture {
         seen.add(p.id);
         let m = meshes.get(p.id);
         if (!m) {
-          m = new Mesh(takeGeometry(p), takeMaterial(p.color));
+          m = new Mesh(takeGeometry(p), takeMaterial(p));
           m.name = `piece:${p.id}`;
           m.userData.pieceId = p.id;
           m.castShadow = true;
@@ -152,9 +254,9 @@ export function createFurniture(viewer: Viewer): Furniture {
             m.geometry = takeGeometry(p);
             release(geometries, old);
           }
-          if (m.material.userData.key !== p.color) {
+          if (m.material.userData.key !== materialKey(p)) {
             const old = m.material;
-            m.material = takeMaterial(p.color);
+            m.material = takeMaterial(p);
             release(materials, old);
           }
         }
@@ -168,6 +270,49 @@ export function createFurniture(viewer: Viewer): Furniture {
         release(geometries, m.geometry);
         release(materials, m.material);
         meshes.delete(id);
+      }
+      viewer.requestRender();
+    },
+    syncFronts(layout, progress) {
+      const seen = new Set<string>();
+      for (const p of layout.pieces) {
+        const t = progress(p.id);
+        const body = meshes.get(p.id);
+        if (t <= 0 || !body) continue;
+        const key = `${geometryKey(p)}|${JSON.stringify(p.front ?? null)}|${t}`;
+        let fm = frontMeshes.get(p.id);
+        if (fm && fm.key === key && fm.mesh.material === body.material) {
+          seen.add(p.id);
+          fm.mesh.matrix.copy(body.matrix);
+          continue;
+        }
+        const g = frontGeometry(p, t);
+        if (!g) continue;
+        seen.add(p.id);
+        if (!fm) {
+          const mesh = new Mesh(g, body.material);
+          mesh.name = `front:${p.id}`;
+          mesh.userData.frontOf = p.id;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          mesh.matrixAutoUpdate = false;
+          root.add(mesh);
+          fm = { mesh, key };
+          frontMeshes.set(p.id, fm);
+        } else {
+          fm.mesh.geometry.dispose();
+          fm.mesh.geometry = g;
+          fm.mesh.material = body.material;
+          fm.key = key;
+        }
+        fm.mesh.matrix.copy(body.matrix);
+        fm.mesh.matrixWorldNeedsUpdate = true;
+      }
+      for (const [id, fm] of frontMeshes) {
+        if (seen.has(id)) continue;
+        root.remove(fm.mesh);
+        fm.mesh.geometry.dispose();
+        frontMeshes.delete(id);
       }
       viewer.requestRender();
     },

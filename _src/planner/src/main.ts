@@ -1,4 +1,5 @@
 import './styles.css';
+import { Vector3 } from 'three/webgpu';
 import { loadLibrary } from './layout/serialize';
 import { createStore } from './layout/store';
 import { UNIT8 } from './plan/unit8';
@@ -14,6 +15,18 @@ import { mountPanel } from './ui/panel';
 import { mountLayouts, showBanner } from './ui/layouts';
 import { buildFitWorld } from './fit/fit';
 import type { Piece } from './layout/types';
+import { applyMood, loadMood, saveMood, syncMoodPieces, type Mood } from './render/mood';
+import { createDoorLeaves } from './render/doors';
+import { createDoorState, nearestDoor, roomName } from './play/doorState';
+import { createFrontState } from './play/frontState';
+import { DOOR_H } from './plan/constants';
+import { doorHinge } from './fit/fronts';
+import type { MoodControl } from './ui/panel';
+
+/** Typing in a form field must not switch looks or doors. */
+function isEditable(t: EventTarget | null): boolean {
+  return t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+}
 
 const NO_3D = "Your browser can't show 3D (needs WebGPU or WebGL2).";
 
@@ -64,14 +77,64 @@ async function main(): Promise<void> {
 
   const world = buildFitWorld(UNIT8);
   const furniture = createFurniture(viewer);
+
+  // ---- looks: Day / Evening (kept apart from layouts, not part of undo)
+  let mood: Mood = loadMood(storage);
+  const moodSubs = new Set<(m: Mood) => void>();
+  const moodCtx = () => ({ scene: viewer.scene, plan: UNIT8, layout: store.get(), requestRender: viewer.requestRender, renderer: viewer.renderer });
+  const moodControl: MoodControl = {
+    get: () => mood,
+    set(m) {
+      if (m === mood) return;
+      mood = m;
+      saveMood(storage, m);
+      applyMood(m, moodCtx());
+      moodSubs.forEach((f) => f(m));
+    },
+    onChange: (fn) => void moodSubs.add(fn),
+  };
+  applyMood(mood, moodCtx());
+
+  // ---- doors and fronts: session state, animated under a viewer hold
+  const doors = createDoorState(UNIT8, viewer);
+  const fronts = createFrontState(viewer);
+  const leaves = createDoorLeaves(viewer, UNIT8, doors);
+  viewer.scene.add(leaves.root);
+  viewer.onFrame((dt) => {
+    if (doors.tick(dt)) leaves.sync();
+    if (fronts.tick(dt)) furniture.syncFronts(store.get(), fronts.progress);
+  });
+  // a view switch (Walk entry included) finishes any animation at once, releasing its hold
+  viewer.onView(() => {
+    doors.settle();
+    fronts.settle();
+  });
+  doors.onChange(() => leaves.sync());
+  fronts.onChange(() => furniture.syncFronts(store.get(), fronts.progress));
+  // a layout switch (or import) starts with every door and front closed
+  const resetLayout = store.reset.bind(store);
+  store.reset = (next) => {
+    doors.reset();
+    fronts.reset();
+    resetLayout(next);
+  };
   const labelRoot = viewer.dom.parentElement ?? document.body;
   const overlays = createOverlays(viewer, world, store.get, labelRoot);
   const measure = createMeasure(viewer, UNIT8, store, labelRoot);
   viewer.scene.add(furniture.root, overlays.root, measure.root);
-  const pointer = attachPointer({ viewer, store, world, furniture, overlays });
+  const toggleDoor = (id: string) => {
+    const { stoppedAt, blocker } = doors.toggle(id, store.get().pieces);
+    if (stoppedAt === null) return;
+    const h = doorHinge(UNIT8, id);
+    const at = h ? { x: h.hinge.x + (h.open.x * h.width) / 2, z: h.hinge.z + (h.open.z * h.width) / 2, y: DOOR_H } : { x: 0, z: 0, y: DOOR_H };
+    overlays.flash(`${roomName(UNIT8, id)} door can only open ${stoppedAt}°`, at, blocker ? [blocker] : []);
+  };
+  const pointer = attachPointer({ viewer, store, world, furniture, overlays, doors: { pick: leaves.pick, toggle: toggleDoor } });
   furniture.syncFurniture(store.get());
   store.subscribe((l) => {
     furniture.syncFurniture(l);
+    furniture.syncFronts(l, fronts.progress);
+    syncMoodPieces(mood, moodCtx());
     // while dragging only the dragged piece is re-checked; everything is on release
     if (pointer.dragging()) overlays.showFit(pointer.selected());
     else overlays.refreshAll();
@@ -81,8 +144,22 @@ async function main(): Promise<void> {
   const picker = attachWallPicker(viewer, shell, furniture, measure);
   const panel = document.getElementById('panel');
   const layouts = mountLayouts({ viewer, store, storage, library: lib, bannerHost: stage });
-  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts] });
+  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts });
   viewer.requestRender();
+
+  // N switches Day / Evening; in Walk, E opens or closes the door ahead
+  window.addEventListener('keydown', (ev) => {
+    if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey || ev.repeat || isEditable(ev.target)) return;
+    if (ev.code === 'KeyN') {
+      moodControl.set(mood === 'day' ? 'evening' : 'day');
+    } else if (ev.code === 'KeyE' && viewer.view() === 'walk') {
+      const cam = viewer.camera();
+      const fwd = new Vector3();
+      cam.getWorldDirection(fwd);
+      const id = nearestDoor(UNIT8, { x: cam.position.x * 1000, z: cam.position.z * 1000 }, { x: fwd.x, z: fwd.z });
+      if (id) toggleDoor(id);
+    }
+  });
 
   if (import.meta.env.DEV) {
     /** Console helper for quick experiments (the panel's Add piece form is the real way). */
@@ -117,6 +194,10 @@ async function main(): Promise<void> {
       measure,
       picker,
       layouts,
+      doors,
+      fronts,
+      leaves,
+      mood: moodControl,
       addPiece,
       frames: () => viewer.frames(),
     };

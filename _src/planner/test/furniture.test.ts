@@ -66,9 +66,48 @@ describe('furniture meshes match the fit footprints', () => {
       expect(Math.min(...pts.map((q) => q.y))).toBeCloseTo(p.elevation, 3);
       expect(Math.max(...pts.map((q) => q.y))).toBeCloseTo(p.elevation + p.h, 3);
       if (p.shape === 'cylinder' || p.shape === 'rounded') return;
-      // box-like shapes fill their footprint: every footprint corner is a mesh vertex
+      // box-like shapes fill their footprint: every footprint corner is a mesh vertex (a box's
+      // 6 mm bevel rounds its corner off by under 3 mm)
+      const tol = p.shape === 'box' ? 3 : 0.5;
       for (const f of pieceFootprints(p))
-        for (const c of f) expect(pts.some((q) => Math.hypot(q.x - c.x, q.z - c.z) < 0.5)).toBe(true);
+        for (const c of f) expect(pts.some((q) => Math.hypot(q.x - c.x, q.z - c.z) < tol)).toBe(true);
     });
   }
+});
+
+describe('surfaces and open fronts', () => {
+  it('default surface by shape, unless the piece has its own', async () => {
+    const { materialOf } = await import('../src/render/furniture');
+    expect(materialOf(piece({ shape: 'bed' }))).toBe('fabric');
+    expect(materialOf(piece({ shape: 'lshape' }))).toBe('fabric');
+    expect(materialOf(piece({ shape: 'rounded' }))).toBe('fabric');
+    expect(materialOf(piece({ shape: 'cylinder' }))).toBe('wood');
+    expect(materialOf(piece({ shape: 'box' }))).toBe('plain');
+    expect(materialOf(piece({ shape: 'box', material: 'metal' }))).toBe('metal');
+  });
+
+  it('fully open hinged panels stand in front of the +z face, inside the front zones', async () => {
+    const { frontGeometry } = await import('../src/render/furniture');
+    const { frontZones } = await import('../src/fit/fronts');
+    const p = piece({ x: 0, z: 0, w: 1200, d: 600, front: { kind: 'hinged', leaves: 2 } });
+    expect(frontGeometry(p, 0)).toBeNull();
+    const g = frontGeometry(p, 1)!;
+    const pos = g.getAttribute('position');
+    const zones = frontZones(p).map((f) => grow(f, 1));
+    for (let i = 0; i < pos.count; i++) {
+      const q = { x: pos.getX(i) * 1000, z: pos.getZ(i) * 1000 };
+      expect(q.z).toBeGreaterThanOrEqual(300 - 0.01);
+      expect(zones.some((z) => pointInPolygon(q, z))).toBe(true);
+    }
+  });
+
+  it('drawers pull out by their depth; sliding fronts and beds with doors show nothing', async () => {
+    const { frontGeometry } = await import('../src/render/furniture');
+    const p = piece({ x: 0, z: 0, w: 1000, d: 600, front: { kind: 'drawers', depth: 400 } });
+    const g = frontGeometry(p, 1)!;
+    g.computeBoundingBox();
+    expect(g.boundingBox!.max.z * 1000).toBeCloseTo(300 + 400 + 1, 3);
+    expect(frontGeometry(piece({ front: { kind: 'sliding' } }), 1)).toBeNull();
+    expect(frontGeometry(piece({ shape: 'bed', front: { kind: 'hinged', leaves: 2 } }), 1)).toBeNull();
+  });
 });

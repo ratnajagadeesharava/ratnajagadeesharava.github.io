@@ -48,6 +48,8 @@ let controls: { enabled: boolean };
 let view: 'top' | 'orbit' | 'walk';
 let store: Store;
 let ptr: Pointer;
+/** Doors toggled by clicks; a fake leaf sits under screen (100, 100). */
+let toggled: string[] = [];
 const sofa: Piece = {
   id: 'sofa', name: 'Sofa', shape: 'box', w: 2000, d: 900, h: 800, color: '#888',
   x: CX, z: CZ, rot: 0, elevation: 0, locked: false,
@@ -73,7 +75,12 @@ beforeEach(() => {
   store = createStore({ ...defaultLayout(), pieces: [sofa] });
   const furniture = { pickPiece: (ev: { clientX: number; clientY: number }) => (Math.abs(ev.clientX - 500) < 100 && Math.abs(ev.clientY - 500) < 45 ? 'sofa' : null) } as Furniture;
   const overlays = { showFit() {}, refreshAll() {} } as unknown as Overlays;
-  ptr = attachPointer({ viewer, store, world, furniture, overlays, win });
+  toggled = [];
+  const doors = {
+    pick: (ev: { clientX: number; clientY: number }) => (Math.abs(ev.clientX - 100) < 20 && Math.abs(ev.clientY - 100) < 20 ? 'door-master' : null),
+    toggle: (id: string) => void toggled.push(id),
+  };
+  ptr = attachPointer({ viewer, store, world, furniture, overlays, doors, win });
 });
 
 afterEach(() => {
@@ -214,5 +221,31 @@ describe('keys and tools', () => {
     canvas.dispatchEvent(pointer('pointerup', 600, 500, { buttons: 0 }));
     dragBy(100, 0);
     expect(cur().x).toBe(CX + 1000);
+  });
+});
+
+describe('door leaves', () => {
+  it('a click on a leaf toggles that door and leaves the selection alone', () => {
+    ptr.select('sofa');
+    canvas.dispatchEvent(pointer('pointerdown', 100, 100));
+    canvas.dispatchEvent(pointer('pointerup', 101, 100, { buttons: 0 }));
+    expect(toggled).toEqual(['door-master']);
+    expect(ptr.selected()).toBe('sofa');
+    expect(controls.enabled).toBe(true);
+  });
+
+  it('a drag that starts on a leaf orbits instead of toggling', () => {
+    canvas.dispatchEvent(pointer('pointerdown', 100, 100));
+    canvas.dispatchEvent(pointer('pointermove', 160, 100));
+    canvas.dispatchEvent(pointer('pointerup', 160, 100, { buttons: 0 }));
+    expect(toggled).toEqual([]);
+    expect(cur().x).toBe(CX);
+  });
+
+  it('in Walk the leaf pick is not used', () => {
+    view = 'walk';
+    canvas.dispatchEvent(pointer('pointerdown', 100, 100));
+    canvas.dispatchEvent(pointer('pointerup', 100, 100, { buttons: 0 }));
+    expect(toggled).toEqual([]);
   });
 });

@@ -43,6 +43,84 @@
   color-scheme: light;
 }
 
+/*
+ * Looks: the panel follows the Day / Evening mood (data-mood on <html>), not the site theme.
+ * Day is light frosted glass; Evening is dark smoked glass with a warm accent.
+ */
+:root[data-mood='day'] {
+  --bg: #e9edf0;
+  --bg-surface: #f3f5f6;
+  --bg-card: rgba(255, 255, 255, 0.78);
+  --bg-elevated: rgba(255, 255, 255, 0.9);
+  --border: rgba(30, 40, 60, 0.12);
+  --border-hover: rgba(30, 40, 60, 0.22);
+  --text: #1b1f2a;
+  --text-muted: #4d5566;
+  --text-dim: #687083;
+  --accent: #4f46e5;
+  --accent-h: #4338ca;
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --accent-glow: rgba(79, 70, 229, 0.2);
+  --shadow: 0 8px 30px rgba(30, 40, 60, 0.12);
+  --glass: rgba(250, 251, 252, 0.7);
+  --glass-edge: rgba(255, 255, 255, 0.85);
+  color-scheme: light;
+}
+
+:root[data-mood='evening'] {
+  --bg: #0f0d13;
+  --bg-surface: #17141c;
+  --bg-card: rgba(40, 34, 44, 0.72);
+  --bg-elevated: rgba(52, 44, 56, 0.85);
+  --border: rgba(255, 220, 180, 0.1);
+  --border-hover: rgba(255, 220, 180, 0.2);
+  --text: #f1e9e1;
+  --text-muted: #b3a69a;
+  --text-dim: #8f8378;
+  --accent: #d9823f;
+  --accent-h: #c06f30;
+  --accent-soft: rgba(217, 130, 63, 0.14);
+  --accent-glow: rgba(217, 130, 63, 0.28);
+  --shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  --glass: rgba(24, 20, 28, 0.74);
+  --glass-edge: rgba(255, 220, 180, 0.08);
+  color-scheme: dark;
+}
+
+:root[data-mood] .panel {
+  background: var(--glass);
+  border-left-color: var(--glass-edge);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: var(--shadow);
+}
+
+.mood-seg {
+  flex: none;
+}
+
+.mood-seg .seg-btn {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+.front-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0 5px;
+  font: 600 11px/1.5 var(--font);
+  color: var(--accent);
+  white-space: nowrap;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.piece-extras {
+  display: grid;
+  gap: 10px;
+}
+
 *,
 *::before,
 *::after {

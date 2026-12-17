@@ -1,0 +1,172 @@
+/**
+ * Door leaves' open state (session state: never in Layout, everything starts closed).
+ *
+ * A toggle sets a target angle (90°, or the leaf stop if a piece is in the way); tick() moves
+ * the angles towards their targets at 90° per DOOR_ANIM_MS. While anything moves, one viewer
+ * hold keeps the render loop drawing; it is released when the motion ends, on reset() and on
+ * settle().
+ */
+import type { Solid } from '../fit/fit';
+import { doorHinge, leafPoly, leafStop } from '../fit/fronts';
+import { convexOverlap } from '../fit/geometry';
+import { FLOOR_COVERING_MAX_H, pieceFootprints } from '../fit/footprint';
+import type { Piece } from '../layout/types';
+import { DOOR_H } from '../plan/constants';
+import type { Plan, Vec2 } from '../plan/types';
+import { DOOR_ANIM_MS } from './constants';
+
+/** What the state needs from the viewer: a hold that keeps frames coming. */
+export interface Holder {
+  hold(): () => void;
+}
+
+export interface DoorState {
+  angle(id: string): number;
+  target(id: string): number;
+  /** Opens a closed (or closing) door, closes an open (or opening) one. */
+  toggle(id: string, pieces: Piece[]): { stoppedAt: number | null; blocker?: string };
+  /** Advances the animation; true while anything moved. */
+  tick(dtMs: number): boolean;
+  onChange(fn: () => void): () => void;
+  /** Every door closed at once. */
+  reset(): void;
+  /** Every moving door jumps to its target (view switches). */
+  settle(): void;
+  /** Leaves that are not fully open, as leaf solids at their current angle. */
+  leaves(plan: Plan): Solid[];
+  /** Ids of the doors that have a leaf. */
+  ids(): string[];
+}
+
+/** One hold while anything animates; released when it stops. */
+export function holdLatch(viewer?: Holder): { on(): void; off(): void } {
+  let release: (() => void) | null = null;
+  return {
+    on() {
+      if (!release && viewer) release = viewer.hold();
+    },
+    off() {
+      release?.();
+      release = null;
+    },
+  };
+}
+
+const DEG_PER_MS = 90 / DOOR_ANIM_MS;
+
+/** The id of a piece the leaf meets at `angle`, if any. */
+function leafBlocker(plan: Plan, id: string, pieces: Piece[], angle: number): string | undefined {
+  const h = doorHinge(plan, id);
+  if (!h) return undefined;
+  const leaf = leafPoly(h, angle);
+  return pieces.find(
+    (q) => q.h > FLOOR_COVERING_MAX_H && q.elevation < DOOR_H && pieceFootprints(q).some((f) => convexOverlap(leaf, f)),
+  )?.id;
+}
+
+export function roomName(plan: Plan, id: string): string {
+  const o = plan.openings.find((x) => x.id === id);
+  return plan.rooms.find((r) => r.id === o?.swing?.into)?.name ?? 'This';
+}
+
+export function createDoorState(plan: Plan, viewer?: Holder): DoorState {
+  const ids = plan.openings.filter((o) => o.swing && doorHinge(plan, o.id)).map((o) => o.id);
+  const angles = new Map<string, number>(ids.map((id) => [id, 0]));
+  const targets = new Map<string, number>(ids.map((id) => [id, 0]));
+  const subs = new Set<() => void>();
+  const latch = holdLatch(viewer);
+  const emit = () => subs.forEach((f) => f());
+  const moving = () => ids.some((id) => angles.get(id) !== targets.get(id));
+
+  return {
+    angle: (id) => angles.get(id) ?? 0,
+    target: (id) => targets.get(id) ?? 0,
+    ids: () => [...ids],
+    toggle(id, pieces) {
+      if (!angles.has(id)) return { stoppedAt: null };
+      let result: { stoppedAt: number | null; blocker?: string } = { stoppedAt: null };
+      if (targets.get(id)! > 0) targets.set(id, 0);
+      else {
+        const stop = leafStop(plan, id, pieces);
+        targets.set(id, stop);
+        if (stop < 90) {
+          result = { stoppedAt: stop };
+          const b = leafBlocker(plan, id, pieces, stop + 1);
+          if (b) result.blocker = b;
+        }
+      }
+      if (moving()) latch.on();
+      else latch.off();
+      emit();
+      return result;
+    },
+    tick(dt) {
+      let moved = false;
+      for (const id of ids) {
+        const a = angles.get(id)!;
+        const t = targets.get(id)!;
+        if (a === t) continue;
+        const step = DEG_PER_MS * dt;
+        angles.set(id, Math.abs(t - a) <= step ? t : a + Math.sign(t - a) * step);
+        moved = true;
+      }
+      if (moved && !moving()) {
+        latch.off();
+        emit();
+      }
+      return moved;
+    },
+    onChange(fn) {
+      subs.add(fn);
+      return () => void subs.delete(fn);
+    },
+    reset() {
+      for (const id of ids) {
+        angles.set(id, 0);
+        targets.set(id, 0);
+      }
+      latch.off();
+      emit();
+    },
+    settle() {
+      if (!moving()) return;
+      for (const id of ids) angles.set(id, targets.get(id)!);
+      latch.off();
+      emit();
+    },
+    leaves(p) {
+      const out: Solid[] = [];
+      for (const id of ids) {
+        const a = angles.get(id)!;
+        if (a >= 90) continue;
+        const h = doorHinge(p, id);
+        if (!h) continue;
+        out.push({ name: `${roomName(p, id)} door`, kind: 'leaf', polys: [leafPoly(h, a)], lo: 0, hi: DOOR_H });
+      }
+      return out;
+    },
+  };
+}
+
+/** The nearest door (centre within `max` mm) in front of the eye, or null. */
+export function nearestDoor(plan: Plan, eye: Vec2, forward: Vec2, max = 1200): string | null {
+  const fl = Math.hypot(forward.x, forward.z) || 1;
+  const f = { x: forward.x / fl, z: forward.z / fl };
+  let best: string | null = null;
+  let bestD = Infinity;
+  for (const o of plan.openings) {
+    if (!o.swing) continue;
+    const h = doorHinge(plan, o.id);
+    if (!h) continue;
+    const c = { x: h.hinge.x + (h.closed.x * h.width) / 2, z: h.hinge.z + (h.closed.z * h.width) / 2 };
+    const v = { x: c.x - eye.x, z: c.z - eye.z };
+    const d = Math.hypot(v.x, v.z);
+    // in front: within about 60° of the view direction
+    if (d > max || d < 1e-6 || (v.x * f.x + v.z * f.z) / d < 0.5) continue;
+    if (d < bestD) {
+      bestD = d;
+      best = o.id;
+    }
+  }
+  return best;
+}

@@ -9,6 +9,8 @@ import type { FitWorld } from '../fit/fit';
 import type { Measure } from '../interact/measure';
 import type { Pointer } from '../interact/pointer';
 import type { Layout } from '../layout/types';
+import type { FrontState } from '../play/frontState';
+import type { Mood } from '../render/mood';
 import type { Store } from '../layout/store';
 import { setSun } from '../render/lights';
 import type { View, Viewer } from '../render/renderer';
@@ -30,6 +32,16 @@ export interface PanelContext {
   picker: WallPicker;
   /** Sections shown above View (the Layouts section). */
   top?: HTMLElement[];
+  /** Day / Evening (the header's switch). */
+  mood?: MoodControl;
+  /** Open fronts (the Selected form's Open toggle). */
+  fronts?: FrontState;
+}
+
+export interface MoodControl {
+  get(): Mood;
+  set(m: Mood): void;
+  onChange(fn: (m: Mood) => void): void;
 }
 
 /** Bottom-sheet heights (px): collapsed shows just the handle bar. */
@@ -48,7 +60,31 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   const undo = el('button', { type: 'button', class: 'btn icon', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', onclick: () => store.undo() }, ['↶']);
   const redo = el('button', { type: 'button', class: 'btn icon', title: 'Redo (Ctrl+Shift+Z)', 'aria-label': 'Redo', onclick: () => store.redo() }, ['↷']);
   const handle = el('button', { type: 'button', class: 'sheet-handle', 'aria-label': 'Show or hide the controls', 'aria-expanded': 'true' });
-  const header = el('div', { class: 'panel-head' }, [handle, el('strong', { class: 'panel-title' }, ['Controls']), el('div', { class: 'inline' }, [undo, redo])]);
+  const moodBtns = (['day', 'evening'] as Mood[]).map((m) =>
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'seg-btn',
+        'data-mood': m,
+        title: m === 'day' ? 'Daylight look (N)' : 'Evening look with the lights on (N)',
+        onclick: () => ctx.mood?.set(m),
+      },
+      [m === 'day' ? 'Day' : 'Evening'],
+    ),
+  );
+  const syncMood = () => {
+    for (const b of moodBtns) b.setAttribute('aria-pressed', String(b.dataset.mood === ctx.mood?.get()));
+  };
+  const moodSeg = ctx.mood ? el('div', { class: 'seg mood-seg', role: 'group', 'aria-label': 'Look' }, moodBtns) : null;
+  ctx.mood?.onChange(syncMood);
+  syncMood();
+  const header = el('div', { class: 'panel-head' }, [
+    handle,
+    el('strong', { class: 'panel-title' }, ['Controls']),
+    moodSeg,
+    el('div', { class: 'inline' }, [undo, redo]),
+  ]);
 
   // ---- View
   const views: { id: View; label: string; title: string }[] = [
@@ -131,7 +167,7 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   const addSec = section('Add piece', [addBody]);
 
   const selBody = el('div');
-  const selected = mountSelected(selBody, { store, pointer });
+  const selected = mountSelected(selBody, { store, pointer, fronts: ctx.fronts });
   const selSec = section('Selected', [selBody]);
 
   const paintBody = el('div');

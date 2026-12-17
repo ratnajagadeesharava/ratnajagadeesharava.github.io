@@ -1,6 +1,6 @@
 import {
   Color,
-  NeutralToneMapping,
+  AgXToneMapping,
   type OrthographicCamera,
   PCFShadowMap,
   type PerspectiveCamera,
@@ -40,7 +40,21 @@ export interface Viewer {
   frames(): number;
   /** Runs after every drawn frame (HTML overlays follow the camera here). Returns an unsubscribe. */
   onRender(fn: () => void): () => void;
+  /**
+   * Keeps the loop drawing every frame until the returned release is called (animations).
+   * The release is idempotent.
+   */
+  hold(): () => void;
+  /** Outstanding holds. */
+  holds(): number;
+  /** Runs at the start of every animation frame while a hold is outstanding, with the elapsed ms. */
+  onFrame(fn: (dtMs: number) => void): () => void;
+  /** Runs after every view switch. */
+  onView(fn: (v: View) => void): () => void;
 }
+
+/** Longest step an animation takes in one frame (a stalled tab must not jump). */
+const MAX_FRAME_MS = 100;
 
 /** Camera movement below these (metres, radians) is not worth a frame. */
 const POS_EPS = 0.001;
@@ -87,7 +101,7 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
     mobile: isMobile(),
   });
   renderer.setPixelRatio(Math.min(devicePixelRatio, DPR_CAP[tier]));
-  renderer.toneMapping = NeutralToneMapping;
+  renderer.toneMapping = AgXToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
@@ -97,6 +111,10 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
   let dirty = true;
   let frames = 0;
   const afterRender = new Set<() => void>();
+  const frameFns = new Set<(dt: number) => void>();
+  const viewFns = new Set<(v: View) => void>();
+  let holdCount = 0;
+  let lastTime = -1;
   const requestRender = () => {
     dirty = true;
   };
@@ -149,14 +167,20 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
   const lastPos = new Vector3(Infinity, 0, 0);
   const lastQuat = new Quaternion();
   let lastZoom = NaN;
-  renderer.setAnimationLoop(() => {
+  renderer.setAnimationLoop((time: number) => {
+    const held = holdCount > 0;
+    if (held) {
+      const dt = lastTime < 0 ? 16 : Math.min(MAX_FRAME_MS, Math.max(0, time - lastTime));
+      lastTime = time;
+      for (const fn of frameFns) fn(dt);
+    } else lastTime = -1;
     const cam = active.camera as PerspectiveCamera | OrthographicCamera;
     active.controls.update();
     const moved =
       cam.position.distanceToSquared(lastPos) > POS_EPS * POS_EPS ||
       cam.quaternion.angleTo(lastQuat) > ROT_EPS ||
       cam.zoom !== lastZoom;
-    if (!dirty && !moved) return;
+    if (!dirty && !moved && !held) return;
     dirty = false;
     lastPos.copy(cam.position);
     lastQuat.copy(cam.quaternion);
@@ -201,6 +225,7 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
       setSunShadows(v === 'orbit');
       setInterior(v === 'walk');
       requestRender();
+      for (const fn of viewFns) fn(v);
     },
     camera: () => active.camera,
     view: () => view,
@@ -213,6 +238,25 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
     onRender(fn) {
       afterRender.add(fn);
       return () => void afterRender.delete(fn);
+    },
+    hold() {
+      holdCount++;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        holdCount--;
+        requestRender();
+      };
+    },
+    holds: () => holdCount,
+    onFrame(fn) {
+      frameFns.add(fn);
+      return () => void frameFns.delete(fn);
+    },
+    onView(fn) {
+      viewFns.add(fn);
+      return () => void viewFns.delete(fn);
     },
   };
 }

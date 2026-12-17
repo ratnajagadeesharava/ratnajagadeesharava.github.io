@@ -11,6 +11,15 @@ export interface Front {
 
 export type Material = 'fabric' | 'wood' | 'metal' | 'plain';
 
+/** The surface a piece gets when it has none of its own. */
+export const DEFAULT_MATERIAL: Readonly<Record<Shape, Material>> = {
+  bed: 'fabric',
+  lshape: 'fabric',
+  rounded: 'fabric',
+  cylinder: 'wood',
+  box: 'plain',
+};
+
 /** Shapes that can carry a front (a bed takes drawers only). */
 export const FRONT_SHAPES: ReadonlySet<Shape> = new Set<Shape>(['box', 'rounded', 'bed']);
 

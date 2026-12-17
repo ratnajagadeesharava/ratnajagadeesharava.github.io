@@ -17,6 +17,7 @@ import {
   MeshStandardNodeMaterial,
   Shape,
   ShapeGeometry,
+  SRGBColorSpace,
   Vector2,
 } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -27,6 +28,7 @@ import { DEFAULT_WALL, FLOOR_TINT } from '../layout/defaults';
 import type { Layout } from '../layout/types';
 import { floorFinishOf, floorMaterial, setFloorTint } from './floors';
 import type { Bounds } from './lights';
+import { SKIRTING_H } from '../play/constants';
 
 export interface Shell {
   walls: Mesh;
@@ -48,11 +50,32 @@ const SLAB = '#b9b6ae';
 const PLINTH = '#55555f';
 const CONTEXT = '#888888';
 const GLASS = '#bcd6e4';
+/** Door architraves (light oak) and window frames. */
+const DOOR_FRAME = '#cdb08a';
+const WINDOW_FRAME = '#f1efea';
+/** Architrave width and how far it stands proud of the wall. */
+const FRAME_W = 50;
+const FRAME_PROUD = 15;
+/** Window frame depth (centred in the wall) and mullion width; panes are about this wide. */
+const WINDOW_FRAME_D = 60;
+const MULLION_W = 40;
+const PANE_W = 700;
+const SKIRTING_T = 12;
+/** Skirting takes its wall face's colour, this much darker. */
+const SKIRTING_SHADE = 0.9;
 /** Showers are a floor tray, not a block. */
 const TRAY_H = 20;
 const SLAB_T = 150;
 
 type V3 = [number, number, number];
+
+/** The colour SKIRTING_SHADE as bright (in sRGB, as the eye reads paint). */
+export function darker(hex: string): string {
+  const rgb = { r: 0, g: 0, b: 0 };
+  new Color(hex).getRGB(rgb, SRGBColorSpace);
+  const k = SKIRTING_SHADE;
+  return `#${new Color().setRGB(rgb.r * k, rgb.g * k, rgb.b * k, SRGBColorSpace).getHexString()}`;
+}
 
 /** Plan mm (along / across a wall, height) to world metres. */
 function wallFrame(w: Wall) {
@@ -102,6 +125,24 @@ class TriBuilder {
   quad(a: V3, b: V3, c: V3, d: V3, n: V3, hex: string, face = -1) {
     this.triangle(a, b, c, n, hex, face);
     this.triangle(a, c, d, n, hex, face);
+  }
+
+  /**
+   * An axis-aligned block in a wall's frame (along s0..s1, across c0..c1, height y0..y1 mm);
+   * `bottom` adds the underside.
+   */
+  block(f: ReturnType<typeof wallFrame>, s0: number, s1: number, c0: number, c1: number, y0: number, y1: number, hex: string, face = -1, bottom = false) {
+    const L: V3 = [f.left.x, 0, f.left.z];
+    const R: V3 = [-f.left.x, 0, -f.left.z];
+    const U: V3 = [f.u.x, 0, f.u.z];
+    const B: V3 = [-f.u.x, 0, -f.u.z];
+    const a = f.at;
+    this.quad(a(s0, c1, y0), a(s1, c1, y0), a(s1, c1, y1), a(s0, c1, y1), L, hex, face);
+    this.quad(a(s0, c0, y0), a(s1, c0, y0), a(s1, c0, y1), a(s0, c0, y1), R, hex, face);
+    this.quad(a(s0, c0, y1), a(s1, c0, y1), a(s1, c1, y1), a(s0, c1, y1), [0, 1, 0], hex, face);
+    if (bottom) this.quad(a(s0, c0, y0), a(s1, c0, y0), a(s1, c1, y0), a(s0, c1, y0), [0, -1, 0], hex, face);
+    this.quad(a(s0, c0, y0), a(s0, c1, y0), a(s0, c1, y1), a(s0, c0, y1), B, hex, face);
+    this.quad(a(s1, c0, y0), a(s1, c1, y0), a(s1, c1, y1), a(s1, c0, y1), U, hex, face);
   }
 
   geometry(): BufferGeometry {
@@ -156,7 +197,9 @@ function buildWalls(plan: Plan, layout: Layout) {
   const glass = new TriBuilder();
   const faces = wallFaces(plan);
   const faceIds = faces.map((f) => f.id);
-  const ranges = new Map<string, { start: number; count: number }>();
+  const interior = new Set(faces.filter((f) => f.room !== null).map((f) => f.id));
+  /** Each face's vertices; those from `skirt` on are its skirting. */
+  const ranges = new Map<string, { start: number; count: number; skirt: number }>();
 
   const spans = wallSpans(plan);
   plan.walls.forEach((w, wi) => {
@@ -206,7 +249,20 @@ function buildWalls(plan: Plan, layout: Layout) {
         const k2 = si ? si.getX(t + 2) : t + 2;
         b.triangle(vert(k0), vert(k1), vert(k2), n, hex, face);
       }
-      ranges.set(id, { start, count: b.vertexCount - start });
+      // skirting along the room side, broken at door openings, right after the face so the
+      // face's colour range covers it
+      const skirt = b.vertexCount;
+      if (interior.has(id)) {
+        const skirtHex = darker(hex);
+        const c0 = sign > 0 ? h : -h - SKIRTING_T;
+        const c1 = sign > 0 ? h + SKIRTING_T : -h;
+        let from = S0;
+        for (const o of [...ops.filter((q) => q.y0 <= 0), { s0: S1, s1: S1 }]) {
+          if (o.s0 - from > 1) b.block(f, from, o.s0, c0, c1, 0, Math.min(SKIRTING_H, H), skirtHex, face);
+          from = Math.max(from, o.s1);
+        }
+      }
+      ranges.set(id, { start, count: b.vertexCount - start, skirt });
     }
     sg.dispose();
 
@@ -221,6 +277,30 @@ function buildWalls(plan: Plan, layout: Layout) {
       else b.quad(f.at(o.s0, -h, 1), f.at(o.s1, -h, 1), f.at(o.s1, h, 1), f.at(o.s0, h, 1), [0, 1, 0], THRESHOLD);
       if (o.kind === 'window' || o.kind === 'ventilator') {
         glass.quad(f.at(o.s0, 0, o.y0), f.at(o.s1, 0, o.y0), f.at(o.s1, 0, o.y1), f.at(o.s0, 0, o.y1), [f.left.x, 0, f.left.z], GLASS);
+        // frame round the glass, plus mullions between panes
+        const fd = WINDOW_FRAME_D / 2;
+        const fw = Math.min(FRAME_W, (o.s1 - o.s0) / 4, (o.y1 - o.y0) / 4);
+        b.block(f, o.s0, o.s0 + fw, -fd, fd, o.y0, o.y1, WINDOW_FRAME);
+        b.block(f, o.s1 - fw, o.s1, -fd, fd, o.y0, o.y1, WINDOW_FRAME);
+        b.block(f, o.s0 + fw, o.s1 - fw, -fd, fd, o.y0, o.y0 + fw, WINDOW_FRAME);
+        b.block(f, o.s0 + fw, o.s1 - fw, -fd, fd, o.y1 - fw, o.y1, WINDOW_FRAME, -1, true);
+        const panes = Math.max(1, Math.round((o.s1 - o.s0) / PANE_W));
+        for (let i = 1; i < panes; i++) {
+          const m = o.s0 + ((o.s1 - o.s0) * i) / panes;
+          b.block(f, m - MULLION_W / 2, m + MULLION_W / 2, -fd, fd, o.y0 + fw, o.y1 - fw, WINDOW_FRAME);
+        }
+      } else if (o.y0 <= 0) {
+        // door architraves on both faces: two jambs and a head, standing proud of the wall
+        for (const sign of [1, -1]) {
+          const c0 = sign > 0 ? h : -h - FRAME_PROUD;
+          const c1 = sign > 0 ? h + FRAME_PROUD : -h;
+          const top = Math.min(H, o.y1 + FRAME_W);
+          const a0 = Math.max(S0, o.s0 - FRAME_W);
+          const a1 = Math.min(S1, o.s1 + FRAME_W);
+          if (o.s0 - a0 > 1) b.block(f, a0, o.s0, c0, c1, 0, top, DOOR_FRAME);
+          if (a1 - o.s1 > 1) b.block(f, o.s1, a1, c0, c1, 0, top, DOOR_FRAME);
+          if (top - o.y1 > 1) b.block(f, o.s0, o.s1, c0, c1, o.y1, top, DOOR_FRAME, -1, true);
+        }
       }
     }
 
@@ -337,6 +417,8 @@ export function buildShell(plan: Plan, layout: Layout, onChange: () => void = ()
       tmp.set(hex);
       const arr = colorAttr.array as Float32Array;
       for (let v = r.start; v < r.start + r.count; v++) {
+        // the skirting is the same colour, darker
+        if (v === r.skirt) tmp.set(darker(hex));
         arr[v * 3] = tmp.r;
         arr[v * 3 + 1] = tmp.g;
         arr[v * 3 + 2] = tmp.b;

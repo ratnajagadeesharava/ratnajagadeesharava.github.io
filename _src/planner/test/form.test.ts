@@ -157,3 +157,77 @@ describe('save error banner', () => {
     expect(banners()).toHaveLength(0);
   });
 });
+
+describe('Selected form: material, lamp and front', () => {
+  let store: Store;
+  let pointer: Pointer;
+  let root: FakeElement;
+  let panel: { update(): void };
+  const get = () => store.get().pieces.find((p) => p.id === 'a')!;
+  const change = (e: FakeElement, value: string | boolean) => {
+    if (typeof value === 'boolean') e.checked = value;
+    else e.value = value;
+    e.dispatchEvent(new Event('change'));
+  };
+  const frontRow = () => root.all().find((e) => e.classList.contains('front-row'))!;
+
+  function mount(p: Piece): void {
+    store = createStore({ ...defaultLayout(), units: 'metric', pieces: [p] });
+    pointer = fakePointer();
+    root = document.createElement('div') as unknown as FakeElement;
+    panel = mountSelected(root as unknown as HTMLElement, { store, pointer });
+    pointer.select(p.id);
+    panel.update();
+  }
+
+  it('the Front row is hidden for a cylinder and shown for a box', () => {
+    mount(piece({ id: 'a', shape: 'cylinder' }));
+    expect(frontRow().hidden).toBe(true);
+    mount(piece({ id: 'a', shape: 'box' }));
+    expect(frontRow().hidden).toBe(false);
+  });
+
+  it('a bed offers only None and Drawers', () => {
+    mount(piece({ id: 'a', shape: 'bed' }));
+    expect(frontRow().hidden).toBe(false);
+    const kind = fieldByLabel(root, 'Front');
+    expect(kind.children.map((o) => o.value)).toEqual(['none', 'drawers']);
+    change(kind, 'drawers');
+    expect(get().front).toEqual({ kind: 'drawers' });
+  });
+
+  it('choosing Hinged with 2 leaves commits front {kind: hinged, leaves: 2}', () => {
+    mount(piece({ id: 'a', shape: 'box' }));
+    const kind = fieldByLabel(root, 'Front');
+    expect(kind.children.map((o) => o.value)).toEqual(['none', 'hinged', 'sliding', 'drawers']);
+    change(kind, 'hinged');
+    change(fieldByLabel(root, 'Leaves'), '2');
+    expect(get().front).toEqual({ kind: 'hinged', leaves: 2 });
+    // leaves are only 1 to 4
+    expect(fieldByLabel(root, 'Leaves').children.map((o) => o.value)).toEqual(['1', '2', '3', '4']);
+    change(kind, 'none');
+    expect(get().front).toBeUndefined();
+  });
+
+  it('drawer depth must be at least 50 mm', () => {
+    mount(piece({ id: 'a', shape: 'box' }));
+    change(fieldByLabel(root, 'Front'), 'drawers');
+    const depth = fieldByLabel(root, 'Drawer depth');
+    depth.type('3 cm');
+    depth.blur();
+    expect(get().front).toEqual({ kind: 'drawers' });
+    depth.type('40 cm');
+    depth.blur();
+    expect(get().front).toEqual({ kind: 'drawers', depth: 400 });
+  });
+
+  it('Lamp commits glow: true, and Material commits the material', () => {
+    mount(piece({ id: 'a', shape: 'box' }));
+    change(fieldByLabel(root, 'Lamp'), true);
+    expect(get().glow).toBe(true);
+    change(fieldByLabel(root, 'Lamp'), false);
+    expect(get().glow).toBeUndefined();
+    change(fieldByLabel(root, 'Material'), 'wood');
+    expect(get().material).toBe('wood');
+  });
+});

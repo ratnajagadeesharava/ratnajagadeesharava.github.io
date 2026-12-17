@@ -2,14 +2,29 @@
 import { newId, replacePiece, type Pointer } from '../interact/pointer';
 import type { Piece } from '../layout/types';
 import type { Store } from '../layout/store';
+import { FRONT_SHAPES } from '../layout/types';
+import type { FrontState } from '../play/frontState';
 import { el, isFocused, uid } from './dom';
+import { pieceExtras } from './pieceExtras';
 import { pieceForm } from './pieceForm';
 
 const DUPLICATE_OFFSET = 200;
+/** JSON with sorted keys, so key order does not count as a change. */
+function canon(v: unknown): string {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
+  const o = v as Record<string, unknown>;
+  return `{${Object.keys(o)
+    .filter((k) => o[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canon(o[k])}`)
+    .join(',')}}`;
+}
+
 const mod360 = (a: number) => Math.round((((a % 360) + 360) % 360) * 1e6) / 1e6;
 
-export function mountSelected(root: HTMLElement, ctx: { store: Store; pointer: Pointer }): { update(): void } {
-  const { store, pointer } = ctx;
+export function mountSelected(root: HTMLElement, ctx: { store: Store; pointer: Pointer; fronts?: FrontState }): { update(): void } {
+  const { store, pointer, fronts } = ctx;
   const current = (): Piece | undefined => {
     const id = pointer.selected();
     return id ? store.get().pieces.find((p) => p.id === id) : undefined;
@@ -23,25 +38,40 @@ export function mountSelected(root: HTMLElement, ctx: { store: Store; pointer: P
   /** A colour drag in progress has put history-less previews in the store. */
   let previewing = false;
 
-  const form = pieceForm(() => store.get().units, {
-    idPrefix: 'sel',
-    onCommit({ colorPreview }) {
-      const p = shown();
-      const spec = form.values();
-      if (!p || !spec || p.locked) return;
-      const next: Piece = { ...p, ...spec };
-      if (spec.shape !== 'lshape') delete next.arm;
-      if (colorPreview) {
-        if (next.color === p.color) return;
-        previewing = true;
-        store.set(replacePiece(store.get(), next), { history: false });
-        return;
-      }
-      if (!previewing && JSON.stringify(next) === JSON.stringify(p)) return;
-      previewing = false;
-      store.set(replacePiece(store.get(), next));
-    },
+  function commitEdit({ colorPreview }: { colorPreview: boolean }): void {
+    const p = shown();
+    const spec = form.values();
+    const more = spec ? extras.values(spec.shape) : null;
+    if (!p || !spec || !more || p.locked) return;
+    const next: Piece = { ...p, ...spec };
+    if (spec.shape !== 'lshape') delete next.arm;
+    // the extras are a full patch: a key they leave out is removed
+    delete next.material;
+    delete next.glow;
+    delete next.front;
+    Object.assign(next, more);
+    if (colorPreview) {
+      if (next.color === p.color) return;
+      previewing = true;
+      store.set(replacePiece(store.get(), next), { history: false });
+      return;
+    }
+    if (!previewing && canon(next) === canon(p)) return;
+    previewing = false;
+    store.set(replacePiece(store.get(), next));
+  }
+  const form = pieceForm(() => store.get().units, { idPrefix: 'sel', onCommit: commitEdit });
+  const extras = pieceExtras(() => store.get().units, () => commitEdit({ colorPreview: false }), 'sel');
+
+  // Open: session state, animated; it does not go into the layout
+  const openId = uid('sel-open');
+  const open = el('input', { id: openId, type: 'checkbox' });
+  open.addEventListener('change', () => {
+    const p = shown();
+    if (p && fronts && open.checked !== fronts.isOpen(p.id)) fronts.toggle(p.id);
   });
+  const openLabel = el('label', { class: 'check', for: openId, title: 'Open the doors or drawers (not saved)' }, [open, 'Open']);
+  extras.frontRow.append(openLabel);
 
   const rotId = uid('sel-rot');
   const rot = el('input', { id: rotId, type: 'number', min: 0, max: 359, step: 15 });
@@ -86,6 +116,7 @@ export function mountSelected(root: HTMLElement, ctx: { store: Store; pointer: P
   const empty = el('p', { class: 'muted' }, ['Click a piece in the view, or in the Rooms list.']);
   const body = el('div', { class: 'selected-body' }, [
     form.root,
+    extras.root,
     el('div', { class: 'field' }, [
       el('label', { for: rotId }, ['Rotation (°)']),
       el('div', { class: 'inline' }, [rot, rotL, rotR, rot90]),
@@ -116,6 +147,12 @@ export function mountSelected(root: HTMLElement, ctx: { store: Store; pointer: P
     form.set(p);
     form.refreshUnits();
     form.setDisabled(p.locked);
+    extras.set(p);
+    extras.refreshUnits();
+    extras.setDisabled(p.locked);
+    const canOpen = !!fronts && !!p.front && p.front.kind !== 'sliding' && FRONT_SHAPES.has(p.shape);
+    openLabel.hidden = !canOpen;
+    open.checked = !!fronts?.isOpen(p.id);
     if (!isFocused(rot)) rot.value = String(Math.round(p.rot * 100) / 100);
     rot.disabled = rotL.disabled = rotR.disabled = rot90.disabled = p.locked;
     lock.checked = p.locked;

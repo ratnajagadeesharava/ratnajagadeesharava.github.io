@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { BufferAttribute } from 'three/webgpu';
 import { defaultLayout } from '../src/layout/defaults';
 import { UNIT8 } from '../src/plan/unit8';
-import { buildShell } from '../src/render/shell';
+import { buildShell, darker } from '../src/render/shell';
+import { Color } from 'three/webgpu';
 
 describe('buildShell', () => {
   it('keeps every painted face pending until the next upload, and asks for a frame', () => {
@@ -27,5 +28,22 @@ describe('buildShell', () => {
     }
     expect(ids.has('left-living:L')).toBe(true);
     expect(ids.size).toBe(UNIT8.walls.length * 2);
+  });
+
+  it('skirting takes its face colour, 10% darker, and follows a repaint', () => {
+    expect(darker('#ffffff')).toBe('#e6e6e6');
+    const shell = buildShell(UNIT8, defaultLayout());
+    const attr = shell.walls.geometry.getAttribute('color') as BufferAttribute;
+    const pos = shell.walls.geometry.getAttribute('position') as BufferAttribute;
+    const has = (hex: string, below: number) => {
+      const c = new Color(hex);
+      for (let i = 0; i < attr.count; i++)
+        if (pos.getY(i) <= below && Math.abs(attr.getX(i) - c.r) < 1e-4 && Math.abs(attr.getY(i) - c.g) < 1e-4 && Math.abs(attr.getZ(i) - c.b) < 1e-4) return true;
+      return false;
+    };
+    shell.setWallColor('left-living:L', '#2f6f4f');
+    // skirting tops out at 100 mm
+    expect(has(darker('#2f6f4f'), 0.1 + 1e-6)).toBe(true);
+    expect(has('#2f6f4f', 3)).toBe(true);
   });
 });

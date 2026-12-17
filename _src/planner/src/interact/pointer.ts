@@ -41,6 +41,8 @@ export interface PointerContext {
   world: FitWorld;
   furniture: Furniture;
   overlays: Overlays;
+  /** Door leaves: in Top and Orbit a click on a leaf toggles that door (tried before pieces). */
+  doors?: { pick(ev: { clientX: number; clientY: number }): string | null; toggle(id: string): void };
   /** Where key and blur events are heard; defaults to window (tests pass a stand-in). */
   win?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
 }
@@ -63,7 +65,7 @@ export function replacePiece(layout: Layout, p: Piece): Layout {
   return { ...layout, pieces: layout.pieces.map((q) => (q.id === p.id ? p : q)) };
 }
 
-export function attachPointer({ viewer, store, world, furniture, overlays, win = window }: PointerContext): Pointer {
+export function attachPointer({ viewer, store, world, furniture, overlays, doors, win = window }: PointerContext): Pointer {
   const canvas = viewer.dom;
   const raycaster = new Raycaster();
   const ndc = new Vector2();
@@ -78,6 +80,8 @@ export function attachPointer({ viewer, store, world, furniture, overlays, win =
   // press / drag state
   let press: {
     id: string | null;
+    /** A press on a door leaf: a click (no drag) toggles it. */
+    door?: string;
     pointerId: number;
     x: number;
     y: number;
@@ -152,6 +156,12 @@ export function attachPointer({ viewer, store, world, furniture, overlays, win =
     // the same pointer pressing again means its last pointerup was swallowed
     if (press && ev.pointerId === press.pointerId) abandon();
     if (!enabled || press || ev.button !== 0 || !ev.isPrimary) return;
+    const door = viewer.view() !== 'walk' ? doors?.pick(ev) : null;
+    if (door) {
+      // the view still orbits if this turns into a drag
+      press = { id: null, door, pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, offset: null, moved: false };
+      return;
+    }
     const id = furniture.pickPiece(ev);
     press = { id, pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, offset: null, moved: false };
     if (!id) return; // empty space: the controls orbit/pan as usual
@@ -186,7 +196,14 @@ export function attachPointer({ viewer, store, world, furniture, overlays, win =
 
   const onUp = (ev: PointerEvent) => {
     if (!press || ev.pointerId !== press.pointerId) return;
-    const emptyClick = !press.id && Math.hypot(ev.clientX - press.x, ev.clientY - press.y) < DRAG_START;
+    const still = Math.hypot(ev.clientX - press.x, ev.clientY - press.y) < DRAG_START;
+    if (press.door) {
+      const door = press.door;
+      press = null;
+      if (still) doors?.toggle(door);
+      return;
+    }
+    const emptyClick = !press.id && still;
     if (pending) applyMove();
     // end first: releasing capture fires lostpointercapture, which would otherwise end it uncommitted
     endDrag(press?.moved ?? false);

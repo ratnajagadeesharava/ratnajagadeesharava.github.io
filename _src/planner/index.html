@@ -13,6 +13,9 @@
       try { t = localStorage.getItem('theme'); } catch (e) {}
       if (t !== 'light' && t !== 'dark') t = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', t);
+      var m;
+      try { m = localStorage.getItem('planner.mood'); } catch (e) {}
+      document.documentElement.setAttribute('data-mood', m === 'evening' ? 'evening' : 'day');
     })();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
