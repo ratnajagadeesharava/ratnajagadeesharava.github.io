@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "Old plan",
+  "pieces": [
+    { "id": "sofa", "name": "Sofa", "shape": "lshape", "w": 2400, "d": 1600, "h": 800, "arm": { "w": 900, "d": 700 }, "color": "#8a8f98", "x": 2000, "z": 1500, "rot": 90, "elevation": 0, "locked": false },
+    { "id": "bed", "name": "Bed", "shape": "bed", "w": 1500, "d": 2000, "h": 500, "color": "#c9b79c", "x": 4000, "z": 2500, "rot": 0, "elevation": 100, "locked": true },
+    { "id": "table", "name": "Table", "shape": "cylinder", "w": 900, "d": 900, "h": 750, "color": "#6b4f3a", "x": 1000, "z": 3000, "rot": 0, "elevation": 0, "locked": false }
+  ],
+  "wallColors": {},
+  "ceilingColor": "#ffffff",
+  "floors": {},
+  "sunAngle": 200,
+  "units": "metric"
+}

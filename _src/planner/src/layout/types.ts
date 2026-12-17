@@ -1,4 +1,25 @@
+import type { Vec2 } from '../plan/types';
+
 export type Shape = 'box' | 'rounded' | 'cylinder' | 'lshape' | 'bed';
+
+export interface Front {
+  kind: 'hinged' | 'sliding' | 'drawers';
+  leaves?: 1 | 2 | 3 | 4;
+  /** 'drawers' only: how far the drawers pull out, mm. */
+  depth?: number;
+}
+
+export type Material = 'fabric' | 'wood' | 'metal' | 'plain';
+
+/** Shapes that can carry a front (a bed takes drawers only). */
+export const FRONT_SHAPES: ReadonlySet<Shape> = new Set<Shape>(['box', 'rounded', 'bed']);
+
+export interface Route {
+  id: string;
+  name: string;
+  from: Vec2;
+  to: Vec2;
+}
 
 export interface Piece {
   id: string;
@@ -19,13 +40,17 @@ export interface Piece {
   /** Height of the underside above the floor, mm. */
   elevation: number;
   locked: boolean;
+  /** On the piece's local +z face. */
+  front?: Front;
+  glow?: boolean;
+  material?: Material;
 }
 
 import type { FloorFinish, RoomId } from '../plan/types';
 import type { Units } from '../units/length';
 
 export interface Layout {
-  version: 1;
+  version: 2;
   name: string;
   pieces: Piece[];
   /** WallFace.id to #rrggbb. */
@@ -35,4 +60,5 @@ export interface Layout {
   /** Degrees, 0 to 360. */
   sunAngle: number;
   units: Units;
+  routes: Route[];
 }

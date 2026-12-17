@@ -1,12 +1,15 @@
 import type { FloorFinish, RoomId } from '../plan/types';
 import { UNIT8 } from '../plan/unit8';
 import { DEFAULT_CEILING, FACE_IDS, defaultLayout } from './defaults';
-import type { Layout, Piece, Shape } from './types';
+import { FRONT_SHAPES } from './types';
+import type { Front, Layout, Material, Piece, Route, Shape } from './types';
 import { MAX_HEIGHT_MM, MAX_LENGTH_MM } from '../units/length';
 
 const SHAPES: Shape[] = ['box', 'rounded', 'cylinder', 'lshape', 'bed'];
 const FINISHES: FloorFinish[] = ['tile', 'wood', 'marble', 'cement'];
 const ROOM_IDS = new Set<string>(UNIT8.rooms.map((r) => r.id));
+const MATERIALS: Material[] = ['fabric', 'wood', 'metal', 'plain'];
+const KINDS: Front['kind'][] = ['hinged', 'sliding', 'drawers'];
 const HEX = /^#[0-9a-fA-F]{6}$/;
 /** The same limits the piece form enforces, so nothing the form accepts is changed on load. */
 const MAX_DIM = MAX_LENGTH_MM;
@@ -20,6 +23,29 @@ const hex = (x: unknown): string | null => (typeof x === 'string' && HEX.test(x)
 
 /** Collects what a repair pass had to change, for the load warning. */
 interface Notes { repaired: string[] }
+
+function validateFront(x: unknown, shape: Shape): Front | undefined {
+  if (!isObj(x) || !FRONT_SHAPES.has(shape)) return undefined;
+  if (typeof x.kind !== 'string' || !KINDS.includes(x.kind as Front['kind'])) return undefined;
+  // a bed only has drawers underneath
+  const kind = shape === 'bed' ? 'drawers' : (x.kind as Front['kind']);
+  const f: Front = { kind };
+  const leaves = num(x.leaves);
+  if (kind === 'hinged' && leaves !== null) f.leaves = clamp(Math.round(leaves), 1, 4) as Front['leaves'];
+  const depth = num(x.depth);
+  if (kind === 'drawers' && depth !== null && depth > 0) f.depth = clamp(depth, 50, MAX_DIM);
+  return f;
+}
+
+function validateRoute(x: unknown): Route | null {
+  if (!isObj(x) || typeof x.id !== 'string' || !x.id || !isObj(x.from) || !isObj(x.to)) return null;
+  const fx = num(x.from.x);
+  const fz = num(x.from.z);
+  const tx = num(x.to.x);
+  const tz = num(x.to.z);
+  if (fx === null || fz === null || tx === null || tz === null) return null;
+  return { id: x.id, name: typeof x.name === 'string' && x.name ? x.name : 'Route', from: { x: fx, z: fz }, to: { x: tx, z: tz } };
+}
 
 function validatePiece(x: unknown): Piece | null {
   if (!isObj(x)) return null;
@@ -52,6 +78,10 @@ function validatePiece(x: unknown): Piece | null {
     const ad = num(x.arm.d);
     if (aw !== null && ad !== null && aw > 0 && ad > 0) p.arm = { w: clamp(aw, 1, MAX_DIM), d: clamp(ad, 1, MAX_DIM) };
   }
+  const front = validateFront(x.front, p.shape);
+  if (front) p.front = front;
+  if (x.glow === true) p.glow = true;
+  if (typeof x.material === 'string' && MATERIALS.includes(x.material as Material)) p.material = x.material as Material;
   return p;
 }
 
@@ -60,7 +90,7 @@ function repairLayout(x: unknown, notes: Notes): Layout | null {
   const fix = (what: string) => notes.repaired.push(what);
   const base = defaultLayout(typeof x.name === 'string' && x.name ? x.name : 'Plan A');
   if (x.name !== undefined && typeof x.name !== 'string') fix('name');
-  if (x.version !== undefined && x.version !== 1) fix('version');
+  if (x.version !== undefined && x.version !== 1 && x.version !== 2) fix('version');
 
   const pieces: Piece[] = [];
   const seen = new Set<string>();
@@ -124,10 +154,23 @@ function repairLayout(x: unknown, notes: Notes): Layout | null {
   if (x.units === 'imperial' || x.units === 'metric') units = x.units;
   else if (x.units !== undefined) fix('units');
 
-  return { version: 1, name: base.name, pieces, wallColors, ceilingColor, floors, sunAngle, units };
+  const routes: Route[] = [];
+  const routeIds = new Set<string>();
+  if (x.routes !== undefined && !Array.isArray(x.routes)) fix('routes');
+  for (const raw of Array.isArray(x.routes) ? x.routes : []) {
+    const r = validateRoute(raw);
+    if (!r || routeIds.has(r.id)) {
+      fix('a route was dropped');
+      continue;
+    }
+    routeIds.add(r.id);
+    routes.push(r);
+  }
+
+  return { version: 2, name: base.name, pieces, wallColors, ceilingColor, floors, sunAngle, units, routes };
 }
 
-/** Repairs per field; null only when the input is not an object. Migrates version-less input to version 1. */
+/** Repairs per field; null only when the input is not an object. Migrates version-less and version 1 input to version 2. */
 export function validateLayout(x: unknown): Layout | null {
   return repairLayout(x, { repaired: [] });
 }

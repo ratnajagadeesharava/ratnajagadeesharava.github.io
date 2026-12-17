@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { defaultLayout } from '../src/layout/defaults';
 import { createStore } from '../src/layout/store';
 import { exportLayout, importLayout, loadLibrary, saveLibrary, validateLayout } from '../src/layout/serialize';
+import { MAX_LENGTH_MM } from '../src/units/length';
+import fixtureV1 from './fixtures/layout-v1.json';
 import type { Layout, Piece } from '../src/layout/types';
 
 const piece = (o: Partial<Piece> = {}): Piece => ({
@@ -96,7 +98,7 @@ describe('loadLibrary', () => {
     st.setItem('planner.v1', JSON.stringify({ active: 'Old', layouts: { Old: old } }));
     const { lib, warning } = loadLibrary(st);
     expect(warning).toBeNull();
-    expect(lib.layouts.Old!.version).toBe(1);
+    expect(lib.layouts.Old!.version).toBe(2);
   });
   it('empty storage gives the default library; save then load round trips', () => {
     const st = new MemStorage();
@@ -229,5 +231,58 @@ describe('validate / import / export', () => {
   it('round trips through export and import', async () => {
     const l = { ...withPiece({ shape: 'lshape', arm: { w: 900, d: 1500 } }), sunAngle: 200, units: 'metric' as const };
     expect(importLayout(await exportLayout(l).text())).toEqual(l);
+  });
+});
+
+describe('layout v2', () => {
+  const fixture = JSON.stringify(fixtureV1);
+  const front = (shape: Piece['shape'], f: unknown) => {
+    const l = validateLayout({ ...defaultLayout(), pieces: [{ ...piece({ shape }), front: f }] })!;
+    return l.pieces[0]!.front;
+  };
+
+  it('migrates v1 to v2', () => {
+    const l = importLayout(fixture)!;
+    expect(l.version).toBe(2);
+    expect(l.routes).toEqual([]);
+    expect(l.pieces).toEqual(JSON.parse(fixture).pieces);
+  });
+  it('repairs front', () => {
+    expect(front('box', { kind: 'hinged', leaves: 7 })).toEqual({ kind: 'hinged', leaves: 4 });
+    expect(front('box', { kind: 'hinged', leaves: 0 })).toEqual({ kind: 'hinged', leaves: 1 });
+    expect(front('box', { kind: 'drawers', depth: -5 })).toEqual({ kind: 'drawers' });
+    expect(front('box', { kind: 'drawers', depth: 1e9 })).toEqual({ kind: 'drawers', depth: MAX_LENGTH_MM });
+    expect(front('box', { kind: 'nope' })).toBeUndefined();
+    expect(front('cylinder', { kind: 'hinged' })).toBeUndefined();
+    expect(front('bed', { kind: 'hinged' })).toEqual({ kind: 'drawers' });
+    expect(front('rounded', { kind: 'sliding' })).toEqual({ kind: 'sliding' });
+  });
+  it('repairs routes', () => {
+    const r = (id: unknown, from: unknown, extra: object = {}) => ({ id, name: 'N', from, to: { x: 1, z: 2 }, ...extra });
+    const l = validateLayout({
+      ...defaultLayout(),
+      routes: [
+        r('a', { x: 0, z: 0 }),
+        r('a', { x: 5, z: 5 }),
+        r('b', { x: Infinity, z: 0 }),
+        r('c', { x: null, z: 0 }),
+        { id: 'd', from: { x: 0, z: 0 }, to: { x: 3, z: 3 } },
+      ],
+    })!;
+    expect(l.routes.map((x) => x.id)).toEqual(['a', 'd']);
+    expect(l.routes[1]!.name).toBe('Route');
+    expect(validateLayout({ ...defaultLayout(), routes: 5 })!.routes).toEqual([]);
+  });
+  it('exports v2', async () => {
+    expect(JSON.parse(await exportLayout(defaultLayout()).text()).version).toBe(2);
+  });
+  it('keeps glow and material, drops a bad material', () => {
+    const l = validateLayout({ ...defaultLayout(), pieces: [
+      { ...piece({ id: 'a' }), glow: true, material: 'fabric' },
+      { ...piece({ id: 'b' }), glow: 'yes', material: 'gold' },
+    ] })!;
+    expect(l.pieces[0]).toMatchObject({ glow: true, material: 'fabric' });
+    expect(l.pieces[1]!.glow).toBeUndefined();
+    expect(l.pieces[1]!.material).toBeUndefined();
   });
 });

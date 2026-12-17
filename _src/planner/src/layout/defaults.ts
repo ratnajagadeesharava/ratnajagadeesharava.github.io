@@ -20,5 +20,5 @@ export function defaultLayout(name = 'Plan A'): Layout {
   for (const id of FACE_IDS) wallColors[id] = DEFAULT_WALL;
   const floors: Layout['floors'] = {};
   for (const r of UNIT8.rooms) floors[r.id] = { finish: r.floor, tint: FLOOR_TINT[r.floor] };
-  return { version: 1, name, pieces: [], wallColors, ceilingColor: DEFAULT_CEILING, floors, sunAngle: 135, units: 'imperial' };
+  return { version: 2, name, pieces: [], wallColors, ceilingColor: DEFAULT_CEILING, floors, sunAngle: 135, units: 'imperial', routes: [] };
 }

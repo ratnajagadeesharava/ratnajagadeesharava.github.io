@@ -40,7 +40,7 @@ export function isPlannerFile(x: unknown): boolean {
   if (typeof x !== 'object' || x === null || Array.isArray(x)) return false;
   const o = x as Record<string, unknown>;
   const isObj = (v: unknown) => typeof v === 'object' && v !== null && !Array.isArray(v);
-  return o.version === 1 || (Array.isArray(o.pieces) && (isObj(o.wallColors) || isObj(o.floors)));
+  return o.version === 1 || o.version === 2 || (Array.isArray(o.pieces) && (isObj(o.wallColors) || isObj(o.floors)));
 }
 
 /** Reads a chosen file; null when it is not a planner layout. */
