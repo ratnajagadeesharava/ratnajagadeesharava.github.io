@@ -21,14 +21,15 @@ Append `?webgl` to the URL to force the WebGL 2 backend.
 
 | Key / input | Action |
 | --- | --- |
-| C | Drive mode: a car-like body you steer through the plan (WASD or cursor keys; on touch, the on-screen pad) |
+| C | Drive mode: a car-like body you steer through the plan (cursor, WASD or arrow keys; on touch, drag a finger) |
 | N | Switch the look between Day and Evening |
-| E, or click a door | Open or close a door in Walk |
+| Click a door | Open or close it (Top, Orbit and Walk, and while driving) |
+| E | Open or close the door ahead in Walk |
 | Esc | Leave Drive or Walk, or stop a route |
 
 - **Body presets:** person (600 x 450), tray (750 x 450), wheelchair (700 x 1100), vacuum (350 x 350). A carried piece can also be the body.
 - **The drive rule:** the car and routes collide with exactly the solids the fit check uses. An overlapping car never moves: press Reset or change the body.
-- **Doors and fronts:** doors swing in Walk. Wardrobe and cupboard fronts (hinged, sliding, drawers) have an Open state in the panel. Open state is session-only and never saved in a layout.
+- **Doors and fronts:** doors swing open when clicked, in any view. A door that would meet the car stops at it. An open leaf still stands in the room, so the car, Walk and routes go round it. Wardrobe and cupboard fronts (hinged, sliding, drawers) have an Open state in the panel. Open state is session-only and never saved in a layout.
 - **Routes:** pick a start and an end, then the body. Each result is one of: a tick (passes), "tight turn - may need care", or a cross (blocked). Play walks the body along the route. A result computed for an older layout is discarded and the route is re-checked after any change.
 - **Day / Evening:** Evening switches on ceiling lights and piece glow. The choice is stored in `localStorage` (`planner.mood`), apart from layouts, and the panel theme follows it.
 - Routes, fronts, glow and material are saved in the layout (v2). v1 layouts and files still load and re-export as v2.

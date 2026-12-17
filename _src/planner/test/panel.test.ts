@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createStore } from '../src/layout/store';
+import { mountDrive, retryingLoad, type DriveControl, type PanelContext } from '../src/ui/panel';
+import type { Drive } from '../src/play/drive';
+import { installFakeDom, uninstallFakeDom, type FakeElement } from './fakeDom';
 import { UNIT8 } from '../src/plan/unit8';
 import { polygonArea, roomArea, wallFaces } from '../src/plan/derive';
 import { defaultLayout, DEFAULT_WALL } from '../src/layout/defaults';
@@ -172,5 +176,78 @@ describe('form helpers', () => {
     const a = defaultArm(3000, 1600);
     expect(a.w).toBeLessThanOrEqual(3000);
     expect(a.d).toBeLessThan(1600);
+  });
+});
+
+describe('Drive section (review)', () => {
+  beforeEach(() => void installFakeDom());
+  afterEach(() => uninstallFakeDom());
+
+  const driveStub = (calls: [string | null, unknown][]) =>
+    ({
+      carry: (id: string | null, o?: unknown) => (calls.push([id, o]), true),
+      enable() {},
+      enabled: () => false,
+      body: () => ({ key: 'person', w: 600, d: 450, h: 1700, label: 'Person' }),
+      narrowest: () => null,
+      setBody() {},
+      onChange: () => () => {},
+    }) as unknown as Drive;
+
+  function mount(dc: DriveControl, pieces: Piece[]) {
+    const store = createStore({ ...defaultLayout(), pieces });
+    const ctx = {
+      store,
+      pointer: { selected: () => pieces[0]?.id ?? null },
+      measure: { clear() {} },
+      viewer: { view: () => 'top' },
+    } as unknown as PanelContext;
+    const sec = mountDrive(dc, ctx);
+    const root = sec.root as unknown as FakeElement;
+    const button = (t: string) => root.all().find((e) => e.tagName === 'BUTTON' && e.textContent === t)!;
+    return { root, button };
+  }
+  const flush = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  };
+
+  it('Carry selected piece carries a long piece lengthwise, like Moving day', async () => {
+    const calls: [string | null, unknown][] = [];
+    const d = driveStub(calls);
+    const m = mount({ get: () => d, load: async () => d, onLoad() {} }, [piece({ id: 'p', w: 2000, d: 900 })]);
+    m.button('Carry selected piece').click();
+    await flush();
+    expect(calls).toEqual([['p', { lengthwise: true }]]);
+    // already long side first: as it stands
+    const calls2: [string | null, unknown][] = [];
+    const d2 = driveStub(calls2);
+    const m2 = mount({ get: () => d2, load: async () => d2, onLoad() {} }, [piece({ id: 'q', w: 900, d: 2000 })]);
+    m2.button('Carry selected piece').click();
+    await flush();
+    expect(calls2).toEqual([['q', { lengthwise: false }]]);
+  });
+
+  it('a Drive that fails to load says so, and the next click tries again', async () => {
+    const calls: [string | null, unknown][] = [];
+    const d = driveStub(calls);
+    let tries = 0;
+    const load = retryingLoad(async () => {
+      if (++tries === 1) throw new Error('chunk failed');
+      return d;
+    });
+    const err = console.error;
+    console.error = () => {};
+    try {
+      const m = mount({ get: () => null, load, onLoad() {} }, [piece({ id: 'p' })]);
+      m.button('Carry selected piece').click();
+      await flush();
+      expect(m.root.textContent).toContain("Drive couldn't load. Try again.");
+      m.button('Drive (C)').click();
+      await flush();
+      expect(tries).toBe(2);
+      expect(m.root.textContent).not.toContain("couldn't load");
+    } finally {
+      console.error = err;
+    }
   });
 });

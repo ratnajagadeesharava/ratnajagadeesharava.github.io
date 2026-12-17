@@ -329,6 +329,21 @@ describe('routes', () => {
     expect(s.panel.textContent).toContain('Driven narrowest');
   });
 
+  it('checks treat every door as open with its fully open leaf a solid (as Play and Walk see it)', async () => {
+    const s = setup({ routes: [route] });
+    await settle();
+    const req = s.worker.posted[0]!;
+    const leaves = req.world.solids.filter((x) => x.kind === 'leaf');
+    expect(leaves).toHaveLength(s.doors.ids().length);
+    // each one at 90°: square to its wall, reaching a leaf's width along the open direction
+    const h = doorHinge(UNIT8, 'door-master')!;
+    const reach = (l: (typeof leaves)[number]) => Math.max(...l.polys[0]!.map((p) => (p.x - h.hinge.x) * h.open.x + (p.z - h.hinge.z) * h.open.z));
+    expect(leaves.some((l) => Math.abs(reach(l) - h.width) < 60)).toBe(true);
+    // the route still passes beside the open leaf
+    const r = s.routes.results().get('r1');
+    expect(r !== 'pending' && r?.ok).toBe(true);
+  });
+
   it('play through a door blocked to 30° stops with "can only open 30°"', async () => {
     // a shelf above the person (it stops the leaf, not the body) in the master door's swing
     const h = doorHinge(UNIT8, 'door-master')!;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { UNIT8 } from '../src/plan/unit8';
 import { buildFitWorld } from '../src/fit/fit';
 import { wallFootprints } from '../src/plan/derive';
-import { contextWorld, fitsLiftCar, liftFlags, liftPose, CAR_FLAG, DIAGONAL_FLAG, HEIGHT_FLAG } from '../src/context/world';
+import { contextWorld, fitsLiftCar, liftFlags, liftPose, CAR_FLAG, DIAGONAL_FLAG, HEIGHT_FLAG, WIDE_FLAG } from '../src/context/world';
 import { loadContext } from '../src/context/load';
 import { buildContextShell, CONTEXT_CAP, CONTEXT_FLOOR, CONTEXT_WALL } from '../src/context/shell';
 import { Color } from 'three/webgpu';
@@ -64,6 +64,17 @@ describe('complete floor (fixture)', () => {
     expect(liftFlags({ w: 800, d: 600, h: 2200 })).toContain(HEIGHT_FLAG);
     expect(HEIGHT_FLAG).toBe('Taller than the lift door / main door — must be tilted (not modelled)');
     expect(liftFlags({ w: 800, d: 600, h: 2100 })).toEqual([]);
+  });
+
+  it('a piece whose short side is wider than the lift door is flagged as needing a tilt', () => {
+    expect(WIDE_FLAG).toBe('Wider than the lift door — must be tilted (not modelled)');
+    // fits the car straight, but 1000 across will not pass a 900 door upright
+    expect(liftFlags({ w: 1200, d: 1000, h: 800 })).toEqual([WIDE_FLAG]);
+    expect(liftFlags({ w: 1000, d: 1200, h: 800 })).toEqual([WIDE_FLAG]);
+    // exactly the door's width passes
+    expect(liftFlags({ w: 1200, d: 900, h: 800 })).toEqual([]);
+    // with the height flag too
+    expect(liftFlags({ w: 1200, d: 1000, h: 2200 })).toEqual([HEIGHT_FLAG, WIDE_FLAG]);
   });
 
   it('a 2100 x 1400 piece fits the lift car rotated; 2200 x 1400 does not', () => {

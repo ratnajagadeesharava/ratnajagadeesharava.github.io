@@ -101,7 +101,7 @@ The owner also asked for a nicer look and for the complete floor to be shown.
 - **Collision:**
   - Each frame the motion is split into sub-steps of 20 mm or less, so the car can't tunnel through a 115 mm wall.
   - On contact, the car slides along the contact normal.
-  - It collides with walls, obstacles, pieces whose height band overlaps the body's, closed door leaves and open front zones.
+  - It collides with walls, obstacles, pieces whose height band overlaps the body's, door leaves where they stand (an open leaf too) and open front zones.
   - Floor coverings (h ≤ 10 mm) don't block it, the same as the fit rule.
 - **Narrowest gap:** while the car moves, the distance to the nearest solid is measured on both sides perpendicular to its heading (the same ray helper as the clearance check). The run's minimum is kept, along with the names of the two things on either side.
 - **Trail:** the last 30 s of motion, drawn as one fading line.
@@ -110,9 +110,9 @@ The owner also asked for a nicer look and for the complete floor to be shown.
 ### Doors (`src/play/doors.ts`)
 - Each door `Opening` with a `swing` gets a leaf mesh hinged at the jamb. Today it is a gap and a swing arc.
 - **Open state is session state:** everything starts closed and resets on reload.
-- Clicking a leaf (in Orbit or Walk), or pressing **E** in Walk near a door, toggles it. The leaf animates over 0.4 s.
+- Clicking a leaf (in Top, Orbit or Walk, and while driving), or pressing **E** in Walk near a door, toggles it. The leaf animates over 0.4 s.
 - **Blocked leaf:** if the sweep would hit a piece, the leaf stops at the contact angle, the piece and leaf flash red, and the reason line says "Main door can only open 62°".
-- Walk-mode collision includes closed leaves.
+- Walk-mode collision includes every leaf where it stands; a fully open leaf is still a solid.
 - Routes treat every door as open; a route ignores doors' current state.
 
 ### Fronts (`src/play/fronts.ts`, `Piece.front`)
@@ -132,7 +132,7 @@ The owner also asked for a nicer look and for the complete floor to be shown.
 - **Grid:**
   - 25 mm cells, built over the flat outline. On the local build it also covers the context shell.
   - It is rebuilt lazily when the layout or the body changes, with the rebuild debounced to 150 ms.
-  - Solids are rasterised from the same footprints as fit: walls, obstacles, pieces in the body's height band, and front zones. Doors are treated as open.
+  - Solids are rasterised from the same footprints as fit: walls, obstacles and pieces in the body's height band. Routes treat every front as closed (no front zones); Play stops at an open front. Doors are treated as fully open, with each open leaf a solid where it stands at 90°.
 - **Distance transform:** an exact Euclidean distance transform (Felzenszwalb) in mm.
   - A cell is passable if its distance is greater than or equal to half the body's width.
   - A turning margin uses half the body's diagonal only at the start and end cells; otherwise the body is treated as aligned to its direction of travel.

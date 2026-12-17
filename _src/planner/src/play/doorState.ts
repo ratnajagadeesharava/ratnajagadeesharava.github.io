@@ -37,7 +37,10 @@ export interface DoorState {
   reset(): void;
   /** Every moving door jumps to its target (view switches). */
   settle(): void;
-  /** Leaves that are not fully open, as leaf solids at their current angle. */
+  /**
+   * Every leaf as a leaf solid at its current angle. A fully open (90°) leaf is still drawn
+   * standing in the room, so it stays a solid for the car and Walk (nothing passes through it).
+   */
   leaves(plan: Plan): Solid[];
   /** Ids of the doors that have a leaf. */
   ids(): string[];
@@ -46,6 +49,8 @@ export interface DoorState {
    * to another, the limit returns how far the leaf may go. Used by tick() and settle().
    */
   setLimit(fn: DoorLimit | null): void;
+  /** Runs when the limit holds a moving leaf short (it stopped at the car), with where it stopped. */
+  onStop(fn: (id: string, angle: number) => void): () => void;
 }
 
 /** How far (degrees) door `id` may swing from `from` towards `to`. */
@@ -89,6 +94,8 @@ export function createDoorState(plan: Plan, viewer?: Holder): DoorState {
   /** Where each toggle meant the leaf to go (targets drop to the stop when a limit holds it). */
   const wants = new Map<string, number>(ids.map((id) => [id, 0]));
   const subs = new Set<() => void>();
+  const stopSubs = new Set<(id: string, angle: number) => void>();
+  const stopped = (id: string, a: number) => stopSubs.forEach((f) => f(id, a));
   const latch = holdLatch(viewer);
   const emit = () => subs.forEach((f) => f());
   const moving = () => ids.some((id) => angles.get(id) !== targets.get(id));
@@ -130,9 +137,12 @@ export function createDoorState(plan: Plan, viewer?: Holder): DoorState {
         const step = DEG_PER_MS * dt;
         const want = Math.abs(t - a) <= step ? t : a + Math.sign(t - a) * step;
         const got = reach(id, a, want);
-        // stopped by a blocker: this is where the leaf stays
-        if (got !== want) targets.set(id, got);
         angles.set(id, got);
+        // stopped by a blocker: this is where the leaf stays
+        if (got !== want) {
+          targets.set(id, got);
+          stopped(id, got);
+        }
         moved = true;
       }
       if (moved && !moving()) {
@@ -156,29 +166,40 @@ export function createDoorState(plan: Plan, viewer?: Holder): DoorState {
     },
     settle() {
       if (!moving()) return;
+      const held: [string, number][] = [];
       for (const id of ids) {
-        const got = reach(id, angles.get(id)!, targets.get(id)!);
+        const t = targets.get(id)!;
+        const got = reach(id, angles.get(id)!, t);
         angles.set(id, got);
         targets.set(id, got);
+        if (got !== t) held.push([id, got]);
       }
+      held.forEach(([id, a]) => stopped(id, a));
       latch.off();
       emit();
     },
     setLimit(fn) {
       limit = fn;
     },
+    onStop(fn) {
+      stopSubs.add(fn);
+      return () => void stopSubs.delete(fn);
+    },
     leaves(p) {
       const out: Solid[] = [];
       for (const id of ids) {
-        const a = angles.get(id)!;
-        if (a >= 90) continue;
-        const h = doorHinge(p, id);
-        if (!h) continue;
-        out.push({ name: `${roomName(p, id)} door`, kind: 'leaf', polys: [leafPoly(h, a)], lo: 0, hi: DOOR_H });
+        const s = leafSolid(p, id, angles.get(id)!);
+        if (s) out.push(s);
       }
       return out;
     },
   };
+}
+
+/** Door `id`'s leaf at `angle` as a leaf solid (up to the door height), or null. */
+export function leafSolid(plan: Plan, id: string, angle: number): Solid | null {
+  const h = doorHinge(plan, id);
+  return h ? { name: `${roomName(plan, id)} door`, kind: 'leaf', polys: [leafPoly(h, angle)], lo: 0, hi: DOOR_H } : null;
 }
 
 /** The nearest door (centre within `max` mm) in front of the eye, or null. */

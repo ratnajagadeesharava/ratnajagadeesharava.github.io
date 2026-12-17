@@ -68,7 +68,7 @@ describe('door state', () => {
     expect(doors.angle('door-master')).toBe(stop);
   });
 
-  it('leaves() lists every leaf that is not fully open, as leaf solids up to the door height', () => {
+  it('leaves() lists every leaf, fully open ones too (a 90° leaf is still a solid), up to the door height', () => {
     const doors = createDoorState(UNIT8);
     expect(doors.leaves(UNIT8)).toHaveLength(swingDoors.length);
     doors.toggle('door-master', []);
@@ -76,8 +76,13 @@ describe('door state', () => {
     // half open still blocks
     expect(doors.leaves(UNIT8)).toHaveLength(swingDoors.length);
     doors.tick(1000);
+    expect(doors.angle('door-master')).toBe(90);
     const leaves = doors.leaves(UNIT8);
-    expect(leaves).toHaveLength(swingDoors.length - 1);
+    // the open leaf is drawn where it stands, so it stays solid there (no driving through it)
+    expect(leaves).toHaveLength(swingDoors.length);
+    const h = doorHinge(UNIT8, 'door-master')!;
+    const open = leaves.find((l) => l.polys[0]!.some((p) => Math.abs((p.x - h.hinge.x) * h.open.x + (p.z - h.hinge.z) * h.open.z) > h.width - 60))!;
+    expect(open).toBeDefined();
     for (const l of leaves) {
       expect(l.kind).toBe('leaf');
       expect(l.lo).toBe(0);
@@ -121,6 +126,8 @@ describe('door state', () => {
     for (let i = 0; i < 40; i++) doors.tick(16);
     expect(doors.angle('door-master')).toBe(90);
     doors.setLimit((id, from, to) => leafReach(UNIT8, id, from, to, [car]));
+    const stops: [string, number][] = [];
+    const unsub = doors.onStop((id, a) => void stops.push([id, a]));
     doors.toggle('door-master', []); // close
     for (let i = 0; i < 60; i++) {
       doors.tick(100); // slow frames: up to 22.5° a frame must not jump over the car
@@ -129,6 +136,9 @@ describe('door state', () => {
     const stopped = doors.angle('door-master');
     expect(stopped).toBeGreaterThan(0);
     expect(stopped).toBeLessThan(90);
+    // the stop is told once (main flashes it), with where the leaf stopped
+    expect(stops).toEqual([['door-master', stopped]]);
+    unsub();
     expect(v.holds()).toBe(0);
     // a leaf the car stopped while closing opens on the next toggle (no dead end)
     expect(doors.open('door-master')).toBe(false);

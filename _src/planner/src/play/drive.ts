@@ -1,7 +1,9 @@
 /**
  * Drive mode: a body-sized car steered to the cursor's floor point (mouse), a dragged finger
  * (touch) or W/S/A/D (arrows too, while driving). It collides with exactly the fit solids
- * (shared collectSolids), plus door leaves that are not fully open and open front zones.
+ * (shared collectSolids), plus every door leaf where it stands (fully open ones too) and open
+ * front zones. While driving, a click on a door leaf opens or closes that door instead of
+ * steering; a leaf that would meet the car stops at it.
  *
  * The car is session state: its pose never goes into the Layout. While it moves or settles,
  * one viewer hold keeps frames coming; the hold is released once the pose has not changed for
@@ -33,6 +35,10 @@ export type { Body, Pose } from './sweep';
 const M = 1 / 1000;
 const DEG = 180 / Math.PI;
 const INSIDE = 600;
+/** How far (mm) a long body's back starts inside the main door line. */
+const DOOR_CLEAR = 60;
+/** The HUD's word when the car runs into a door that is not fully open. */
+export const DOOR_HINT = 'Closed door — click it to open';
 /** Frames without a pose change before the hold is released. */
 const SETTLE_FRAMES = 2;
 
@@ -80,6 +86,10 @@ export interface DriveContext {
   /** A visually hidden live region: says when the car gets stuck or free (not every frame). */
   announce?: HTMLElement;
   context?: ContextWorld | null;
+  /** The door leaf under a click, or null: while driving, a click on a leaf opens or closes it. */
+  pickDoor?: (ev: { clientX: number; clientY: number }) => string | null;
+  /** Opens or closes a door (main's toggle: it flashes a leaf that stops short). */
+  toggleDoor?: (id: string) => void;
   /** Where key and blur events are heard; defaults to window (tests pass a stand-in). */
   win?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
 }
@@ -90,8 +100,12 @@ const norm = (a: number) => ((((a + 180) % 360) + 360) % 360) - 180;
 const shortestTurn = (from: number, to: number) => ((((to - from) % 360) + 540) % 360) - 180;
 const yawToward = (dx: number, dz: number) => Math.atan2(-dx, dz) * DEG;
 
-/** 600 mm inside the main door, facing into the flat (forward is local +z: (-sin yaw, cos yaw)). */
-export function mainDoorInside(plan: Plan): Pose {
+/**
+ * Inside the main door, facing into the flat (forward is local +z: (-sin yaw, cos yaw)): 600 mm
+ * in, or further for a long body, so that its back stays DOOR_CLEAR inside the door line (a
+ * carried piece starts clear of the closed door and the wall, not stuck in them).
+ */
+export function mainDoorInside(plan: Plan, body?: Pick<Body, 'w' | 'd'>): Pose {
   const exterior = (wallId: string) => plan.walls.find((w) => w.id === wallId)?.exterior;
   const o =
     plan.openings.find((x) => x.id === 'door-main' && x.swing) ??
@@ -99,7 +113,8 @@ export function mainDoorInside(plan: Plan): Pose {
   const h = o ? doorHinge(plan, o.id) : null;
   if (!h) return { x: 0, z: 0, yaw: 0 };
   const c = { x: h.hinge.x + (h.closed.x * h.width) / 2, z: h.hinge.z + (h.closed.z * h.width) / 2 };
-  return { x: c.x + h.open.x * INSIDE, z: c.z + h.open.z * INSIDE, yaw: yawToward(h.open.x, h.open.z) };
+  const inside = Math.max(INSIDE, (body?.d ?? 0) / 2 + DOOR_CLEAR);
+  return { x: c.x + h.open.x * inside, z: c.z + h.open.z * inside, yaw: yawToward(h.open.x, h.open.z) };
 }
 
 /**
@@ -315,6 +330,8 @@ export function createDrive(ctx: DriveContext): Drive {
     done: (r: PlayResult) => void;
   } | null = null;
   let lastBlocked: string | null = null;
+  /** A closed (or part-open) door the car last ran into by hand: the HUD says how to open it. */
+  let leafHit: string | null = null;
   const subs = new Set<() => void>();
   const emit = () => subs.forEach((f) => f());
 
@@ -344,7 +361,7 @@ export function createDrive(ctx: DriveContext): Drive {
       const { lobby, mainDoorOutside } = context.shell;
       return { x: lobby.x, z: lobby.z, yaw: yawToward(mainDoorOutside.x - lobby.x, mainDoorOutside.z - lobby.z) };
     }
-    return mainDoorInside(plan);
+    return mainDoorInside(plan, body);
   }
 
   let pose: Pose = start();
@@ -358,7 +375,8 @@ export function createDrive(ctx: DriveContext): Drive {
     // the car stands where it does not fit (placed there): it does not move until it is reset,
     // given another body, or the thing in the way goes
     const stuck = b ? `Doesn't fit here: ${b}. Reset or change the body` : '';
-    hud.textContent = b ? `${bodyText(body, store.get().units)} · ${stuck}` : hudText(body, narrow, store.get().units);
+    const doorHint = leafHit && ctx.pickDoor ? ` · ${DOOR_HINT}` : '';
+    hud.textContent = b ? `${bodyText(body, store.get().units)} · ${stuck}` : hudText(body, narrow, store.get().units) + doorHint;
     if (b !== lastBlocked && ctx.announce) ctx.announce.textContent = on ? stuck || 'The car is free' : '';
     lastBlocked = b;
   };
@@ -464,7 +482,17 @@ export function createDrive(ctx: DriveContext): Drive {
     const f = keys.size ? [...keys].reduce((s, k) => s + (KEY_F[k] ?? 0), 0) : 0;
     const turn = keys.size ? [...keys].reduce((s, k) => s + (KEY_TURN[k] ?? 0), 0) : 0;
     const w = driveWorldNow();
-    apply(stepDrive({ pose, target, keys: { f: Math.sign(f), turn: Math.sign(turn) } }, body, w, dt).pose, w, dt);
+    const r = stepDrive({ pose, target, keys: { f: Math.sign(f), turn: Math.sign(turn) } }, body, w, dt);
+    const was = leafHit;
+    if (r.hit) leafHit = r.hit.kind === 'leaf' && closedLeaf(r.hit.name) ? r.hit.name : null;
+    else if (r.pose.x !== pose.x || r.pose.z !== pose.z) leafHit = null;
+    apply(r.pose, w, dt);
+    if (leafHit !== was) renderHud();
+  }
+
+  /** Is the leaf solid called `name` a door that is not fully open (a click would open it)? */
+  function closedLeaf(name: string): boolean {
+    return doors.ids().some((id) => doors.angle(id) < 90 && `${roomName(plan, id)} door` === name);
   }
 
   /** Takes the frame's new pose: trail, narrowest gap, HUD; settles the hold when nothing moved. */
@@ -516,6 +544,14 @@ export function createDrive(ctx: DriveContext): Drive {
   };
   const onDown = (ev: PointerEvent) => {
     if (!on || ev.button !== 0 || !ev.isPrimary) return;
+    // a click on a door leaf opens or closes it (a leaf that would meet the car stops there)
+    const door = ctx.pickDoor?.(ev) ?? null;
+    if (door && ctx.toggleDoor) {
+      finish({ stopped: 'Stopped' });
+      target = null;
+      ctx.toggleDoor(door);
+      return;
+    }
     if (ev.pointerType === 'touch') touchId = ev.pointerId;
     // the user takes the wheel
     finish({ stopped: 'Stopped' });
@@ -597,6 +633,7 @@ export function createDrive(ctx: DriveContext): Drive {
     }),
     doors.onChange(() => {
       dirty();
+      leafHit = null;
       renderHud();
     }),
     fronts.onChange(() => {

@@ -6,7 +6,7 @@ import type { Solid } from '../fit/fit';
 import { flatOutline, pointInPolygon, wallFootprints } from '../plan/derive';
 import { DOOR_H } from '../plan/constants';
 import type { Plan, Vec2 } from '../plan/types';
-import { LIFT_CAR, LIFT_DOOR_H } from '../play/constants';
+import { LIFT_CAR, LIFT_DOOR_H, LIFT_DOOR_W } from '../play/constants';
 import type { Body, Pose } from '../play/sweep';
 import type { ContextShell, ContextWorld } from './types';
 
@@ -20,6 +20,8 @@ const RAIL_T = 50;
 const PROBE = 10;
 
 export const HEIGHT_FLAG = 'Taller than the lift door / main door — must be tilted (not modelled)';
+/** Its short side is wider than the lift door: upright it cannot go through (tilting is not modelled). */
+export const WIDE_FLAG = 'Wider than the lift door — must be tilted (not modelled)';
 export const CAR_FLAG = "Doesn't fit inside the lift car";
 /** The car is only ever placed square in the lift car, so a diagonal-only fit is not driven. */
 export const DIAGONAL_FLAG = 'Fits the lift car only on the diagonal — not modelled';
@@ -93,6 +95,7 @@ export function fitsLiftCar(w: number, d: number): 'straight' | 'rotated' | fals
 export function liftFlags(p: { w: number; d: number; h: number }): string[] {
   const out: string[] = [];
   if (p.h > LIFT_DOOR_H || p.h > DOOR_H) out.push(HEIGHT_FLAG);
+  if (Math.min(p.w, p.d) > LIFT_DOOR_W) out.push(WIDE_FLAG);
   const fit = fitsLiftCar(p.w, p.d);
   if (!fit) out.push(CAR_FLAG);
   else if (fit === 'rotated') out.push(DIAGONAL_FLAG);

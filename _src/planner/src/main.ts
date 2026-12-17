@@ -11,7 +11,7 @@ import { createOverlays } from './render/overlays';
 import { attachPointer } from './interact/pointer';
 import { createMeasure } from './interact/measure';
 import { attachWallPicker } from './ui/paint';
-import { mountPanel } from './ui/panel';
+import { DRIVE_LOAD_FAILED, mountPanel, retryingLoad, type DriveControl, type MoodControl } from './ui/panel';
 import { mountLayouts, showBanner } from './ui/layouts';
 import { buildFitWorld } from './fit/fit';
 import type { Piece } from './layout/types';
@@ -21,7 +21,6 @@ import { createDoorState, nearestDoor, roomName } from './play/doorState';
 import { createFrontState } from './play/frontState';
 import { DOOR_H } from './plan/constants';
 import { doorHinge } from './fit/fronts';
-import type { DriveControl, MoodControl } from './ui/panel';
 import type { Drive } from './play/drive';
 import type { Routes } from './play/routes';
 import type { ContextWorld } from './context/types';
@@ -124,7 +123,7 @@ async function main(): Promise<void> {
   const fronts = createFrontState(viewer);
   // pieces (and their open fronts) and the walls hide a leaf behind them from the pointer
   const leaves = createDoorLeaves(viewer, UNIT8, doors, () => [shell.walls, ...furniture.root.children]);
-  // Walk collides with every leaf that is not fully open
+  // Walk collides with every leaf, fully open ones too (they stand in the room)
   const syncWalkLeaves = () => viewer.setWalkSolids(doors.leaves(UNIT8).flatMap((s) => s.polys));
   syncWalkLeaves();
   viewer.scene.add(leaves.root);
@@ -163,6 +162,12 @@ async function main(): Promise<void> {
     const at = h ? { x: h.hinge.x + (h.open.x * h.width) / 2, z: h.hinge.z + (h.open.z * h.width) / 2, y: DOOR_H } : { x: 0, z: 0, y: DOOR_H };
     overlays.flash(`${roomName(UNIT8, id)} door can only open ${stoppedAt}°`, at, blocker ? [blocker] : []);
   };
+  // a leaf held short by the drive car says so, as one held by a piece does
+  doors.onStop((id, a) => {
+    const h = doorHinge(UNIT8, id);
+    const at = h ? { x: h.hinge.x + (h.open.x * h.width) / 2, z: h.hinge.z + (h.open.z * h.width) / 2, y: DOOR_H } : { x: 0, z: 0, y: DOOR_H };
+    overlays.flash(`${roomName(UNIT8, id)} door stops at the car (${Math.round(a)}°)`, at, []);
+  });
   attachWalkDoorPick(stage, viewer, leaves.pick, toggleDoor);
   const pointer = attachPointer({ viewer, store, world, furniture, overlays, doors: { pick: leaves.pick, toggle: toggleDoor } });
   furniture.syncFurniture(store.get());
@@ -186,17 +191,30 @@ async function main(): Promise<void> {
   driveSay.setAttribute('aria-live', 'polite');
   stage.append(driveHud, driveSay);
   let drive: Drive | null = null;
-  let driveLoading: Promise<Drive> | null = null;
   const driveLoaded = new Set<(d: Drive) => void>();
   const driveControl: DriveControl = {
     get: () => drive,
-    load: () =>
-      (driveLoading ??= import('./play/drive').then((m) => {
-        const d = m.createDrive({ viewer, store, world, pointer, doors, fronts, hud: driveHud, announce: driveSay, context });
-        drive = d;
+    // a failed chunk load is forgotten: the next Drive click or C tries again
+    load: retryingLoad(() =>
+      import('./play/drive').then((m) => {
+        const d = (drive ??= m.createDrive({
+          viewer,
+          store,
+          world,
+          pointer,
+          doors,
+          fronts,
+          hud: driveHud,
+          announce: driveSay,
+          context,
+          // while driving, a click on a leaf opens or closes that door
+          pickDoor: leaves.pick,
+          toggleDoor,
+        }));
         driveLoaded.forEach((f) => f(d));
         return d;
-      })),
+      }),
+    ),
     onLoad: (fn) => void driveLoaded.add(fn),
   };
 
@@ -235,7 +253,13 @@ async function main(): Promise<void> {
     if (ev.code === 'KeyC' && viewer.view() !== 'walk') {
       const wasOn = drive?.enabled() ?? false;
       if (!wasOn) measure.clear();
-      void driveControl.load().then((d) => d.enable(!wasOn));
+      driveControl.load().then(
+        (d) => d.enable(!wasOn),
+        (err: unknown) => {
+          console.error('planner: drive did not load', err);
+          showBanner(stage, DRIVE_LOAD_FAILED);
+        },
+      );
     } else if (ev.code === 'KeyN') {
       moodControl.set(mood === 'day' ? 'evening' : 'day');
     } else if (ev.code === 'KeyE' && viewer.view() === 'walk') {

@@ -11,7 +11,7 @@ import {
   Group,
   InstancedMesh,
   LineBasicNodeMaterial,
-  LineLoop,
+  LineSegments,
   Matrix4,
   Mesh,
   MeshBasicNodeMaterial,
@@ -73,9 +73,13 @@ export function createCarMesh(): CarMesh {
   const fill = new Mesh(fillGeo, fillMat);
   fill.position.y = 0.003;
   const lineGeo = new BufferGeometry();
-  lineGeo.setAttribute('position', new Float32BufferAttribute([-0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, -0.5, 0, 0.5], 3));
+  // four separate edges: WebGPURenderer does not draw LineLoop
+  const corners = [-0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, -0.5, 0, 0.5];
+  const edges: number[] = [];
+  for (let i = 0; i < 4; i++) edges.push(...corners.slice(i * 3, i * 3 + 3), ...corners.slice(((i + 1) % 4) * 3, ((i + 1) % 4) * 3 + 3));
+  lineGeo.setAttribute('position', new Float32BufferAttribute(edges, 3));
   const lineMat = new LineBasicNodeMaterial({ color: ACCENT, transparent: true, opacity: 0.8, depthWrite: false });
-  const line = new LineLoop(lineGeo, lineMat);
+  const line = new LineSegments(lineGeo, lineMat);
   line.position.y = 0.004;
   fill.renderOrder = line.renderOrder = 2;
   foot.add(fill, line);

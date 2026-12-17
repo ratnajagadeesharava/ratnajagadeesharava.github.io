@@ -2,13 +2,14 @@
  * Daily routes: saved start → end pairs in the layout, each checked in a worker for the current
  * body, listed in the panel's Routes section and drawn on the floor, and playable by the car.
  *
- * Checks treat every door as open and every front as closed. Each request carries `rev`, which
- * goes up on every layout, body or context change; a reply for any other `rev` is dropped, so a
- * result for an older layout is never shown. Checks wait GRID_DEBOUNCE after the last change.
+ * Checks treat every door as fully open (its leaf a solid at 90°) and every front as closed (Play
+ * stops at an open front). Each request carries `rev`, which goes up on every layout, body or
+ * context change; a reply for any other `rev` is dropped, so a result for an older layout is
+ * never shown. Checks wait GRID_DEBOUNCE after the last change.
  */
 import { Plane, Raycaster, Vector2, Vector3 } from 'three/webgpu';
 import type { ContextWorld } from '../context/types';
-import type { FitWorld } from '../fit/fit';
+import type { FitWorld, Solid } from '../fit/fit';
 import { pointInPolygon } from '../fit/geometry';
 import type { Pointer } from '../interact/pointer';
 import type { Store } from '../layout/store';
@@ -18,7 +19,7 @@ import type { Viewer } from '../render/renderer';
 import { el, isFocused } from '../ui/dom';
 import { formatLength } from '../units/length';
 import { GRID_DEBOUNCE } from './constants';
-import type { DoorState } from './doorState';
+import { leafSolid, type DoorState } from './doorState';
 import type { Drive, PlayResult } from './drive';
 import type { FrontState } from './frontState';
 import type { Bounds } from './grid';
@@ -94,6 +95,9 @@ export function createRoutes(ctx: RoutesContext): Routes {
       maxZ: Math.min(bounds.maxZ, b.maxZ + GRID_PAD),
     };
   };
+
+  /** Every door's leaf fully open: Play opens each door it passes to 90°, where its leaf stays solid. */
+  const openLeaves = (): Solid[] => ctx.doors.ids().flatMap((id) => leafSolid(plan, id, 90) ?? []);
 
   let rev = 0;
   const results = new Map<string, RouteResult | 'pending'>();
@@ -193,8 +197,8 @@ export function createRoutes(ctx: RoutesContext): Routes {
     const l = store.get();
     const body = drive.body();
     const carried = drive.carrying() ?? undefined;
-    // every door open (no leaves) and every front closed (no front zones)
-    const w = driveWorld(world, l.pieces, context?.solids ?? [], { exclude: carried, outline: context ? context.outline : undefined });
+    // every door fully open (its leaf a solid where it then stands) and every front closed
+    const w = driveWorld(world, l.pieces, [...openLeaves(), ...(context?.solids ?? [])], { exclude: carried, outline: context ? context.outline : undefined });
     for (const r of l.routes) {
       if (results.get(r.id) !== 'pending') continue;
       const req: RouteRequest = { rev, id: r.id, world: w, band: [0, body.h], bounds: gridBounds([r.from, r.to]), from: r.from, to: r.to, body: { ...body } };
@@ -224,8 +228,11 @@ export function createRoutes(ctx: RoutesContext): Routes {
     const lift = context?.shell.lifts[0];
     if (!p || !context || !lift) return { stopped: !p ? 'Select a piece first' : 'Needs the complete floor' };
     cancel();
-    // only the complete floor needs these (kept out of the public routes chunk)
-    const { CAR_FLAG, DIAGONAL_FLAG, liftFlags, liftPose } = await import('../context/world');
+    // only the complete floor needs these: the public build (mode production) emits no chunk for
+    // them, and never gets here anyway (it has no context)
+    const mod = import.meta.env.MODE === 'full' || import.meta.env.MODE === 'test' ? await import('../context/world') : null;
+    if (!mod) return { stopped: 'Needs the complete floor' };
+    const { CAR_FLAG, DIAGONAL_FLAG, liftFlags, liftPose } = mod;
     const me: NonNullable<typeof home> = { name: p.name, flags: liftFlags(p), result: null, out: null, rev: -1, checked: false, resolve: null };
     home = me;
     const end = (out: PlayResult): PlayResult => {
@@ -252,7 +259,7 @@ export function createRoutes(ctx: RoutesContext): Routes {
     me.result = 'pending';
     render();
     const l = store.get();
-    const w = driveWorld(world, l.pieces, context.solids, { exclude: pieceId, outline: context.outline });
+    const w = driveWorld(world, l.pieces, [...openLeaves(), ...context.solids], { exclude: pieceId, outline: context.outline });
     const req: RouteRequest = {
       rev,
       id: HOME,

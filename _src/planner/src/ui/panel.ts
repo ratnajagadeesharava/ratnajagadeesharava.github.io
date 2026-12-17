@@ -284,12 +284,26 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
 
 type BodyChoice = keyof typeof BODY_PRESETS | 'custom';
 const CUSTOM_DEFAULT = { w: 600, d: 600, h: 1200 };
+export const DRIVE_LOAD_FAILED = "Drive couldn't load. Try again.";
+
+/**
+ * A lazy chunk loader that loads once, but forgets a failed load (the next call tries again
+ * instead of handing back the same rejection for the rest of the session).
+ */
+export function retryingLoad<T>(load: () => Promise<T>): () => Promise<T> {
+  let p: Promise<T> | null = null;
+  return () =>
+    (p ??= load().catch((err: unknown) => {
+      p = null;
+      throw err;
+    }));
+}
 
 /**
  * The Drive section: body (presets or Custom W x D x H), Carry selected piece, Drive (C),
  * the run's narrowest gap, Reset. The drive itself loads on the first Drive or Carry click.
  */
-function mountDrive(dc: DriveControl, ctx: PanelContext, movingDay?: (id: string) => void): { root: HTMLElement; update(): void } {
+export function mountDrive(dc: DriveControl, ctx: PanelContext, movingDay?: (id: string) => void): { root: HTMLElement; update(): void } {
   const { store, pointer, measure, viewer } = ctx;
   const units = () => store.get().units;
   const choices: BodyChoice[] = ['person', 'tray', 'wheelchair', 'vacuum', 'custom'];
@@ -325,20 +339,38 @@ function mountDrive(dc: DriveControl, ctx: PanelContext, movingDay?: (id: string
     d.onChange(update);
     update();
   });
-  const load = () => dc.load();
+  const loadMsg = el('p', { class: 'hint', role: 'status' });
+  loadMsg.hidden = true;
+  /** The drive, or null if its chunk failed to load (said here; the next click tries again). */
+  const load = async (): Promise<Drive | null> => {
+    try {
+      const d = await dc.load();
+      loadMsg.hidden = true;
+      loadMsg.textContent = '';
+      return d;
+    } catch (err) {
+      console.error('planner: drive did not load', err);
+      loadMsg.textContent = DRIVE_LOAD_FAILED;
+      loadMsg.hidden = false;
+      return null;
+    }
+  };
 
   const driveBtn = el('button', { type: 'button', class: 'btn', title: 'Cursor or W/S/A/D; Esc stops (C)' }, ['Drive (C)']);
   driveBtn.addEventListener('click', async () => {
     const d = await load();
+    if (!d) return;
     if (!d.enabled()) measure.clear();
     d.enable(!d.enabled());
   });
-  const carryBtn = el('button', { type: 'button', class: 'btn' }, ['Carry selected piece']);
+  const carryBtn = el('button', { type: 'button', class: 'btn', title: 'Carried long side first, as through a door' }, ['Carry selected piece']);
   carryBtn.addEventListener('click', async () => {
     const id = pointer.selected();
-    if (!id) return;
+    const p = store.get().pieces.find((q) => q.id === id);
+    if (!p) return;
     const d = await load();
-    if (d.carry(id)) {
+    // long side first, as through a door (and as Moving day carries it)
+    if (d?.carry(p.id, { lengthwise: p.w > p.d })) {
       measure.clear();
       d.enable(true);
     }
@@ -364,6 +396,7 @@ function mountDrive(dc: DriveControl, ctx: PanelContext, movingDay?: (id: string
       customRow,
       el('div', { class: 'actions' }, [driveBtn, carryBtn, ...(movingBtn ? [movingBtn] : []), resetBtn]),
       narrowOut,
+      loadMsg,
     ],
     false,
   );

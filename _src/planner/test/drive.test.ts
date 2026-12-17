@@ -12,7 +12,8 @@ import type { Solid } from '../src/fit/fit';
 import { ARRIVE, BODY_PRESETS } from '../src/play/constants';
 import { createDoorState } from '../src/play/doorState';
 import { createFrontState } from '../src/play/frontState';
-import { createDrive, mainDoorInside, openFrontSolids, stepDrive } from '../src/play/drive';
+import { createCarMesh } from '../src/play/carMesh';
+import { createDrive, DOOR_HINT, mainDoorInside, openFrontSolids, stepDrive } from '../src/play/drive';
 import type { Viewer } from '../src/render/renderer';
 import type { Pointer } from '../src/interact/pointer';
 
@@ -280,6 +281,104 @@ describe('openFrontSolids', () => {
   });
 });
 
+describe('carrying from the main door (review)', () => {
+  const c = (() => {
+    const h = doorHinge(UNIT8, 'door-main')!;
+    return { x: h.hinge.x + (h.closed.x * h.width) / 2, z: h.hinge.z + (h.closed.z * h.width) / 2 };
+  })();
+  const piece = (w: number, d: number): Piece => ({ ...pieceA, id: 'P', name: 'Piece', w, d, h: 800, elevation: 0 });
+
+  it('a long body starts far enough in that its back clears the door line', () => {
+    const p = mainDoorInside(UNIT8, { w: 900, d: 2000 });
+    expect(Math.hypot(p.x - c.x, p.z - c.z)).toBeCloseTo(1060, 3);
+    expect(Math.hypot(mainDoorInside(UNIT8, { w: 600, d: 450 }).x - c.x, mainDoorInside(UNIT8, { w: 600, d: 450 }).z - c.z)).toBeCloseTo(600, 3);
+  });
+
+  for (const [w, d] of [[900, 2000], [600, 1800], [1000, 2100]] as const)
+    it(`a ${w} x ${d} piece carried (doors closed) starts free, and Reset puts it back there free`, () => {
+      const s = setup([piece(w, d)]);
+      expect(s.drive.carry('P')).toBe(true);
+      expect(s.drive.blocked()).toBeNull();
+      s.drive.resetRun();
+      expect(s.drive.blocked()).toBeNull();
+    });
+
+  it('a piece that still does not fit at the door says so (the honest result stays)', () => {
+    const s = setup([piece(1600, 2000)]);
+    s.drive.carry('P', { lengthwise: true });
+    s.drive.enable(true);
+    expect(s.drive.blocked()).not.toBeNull();
+    expect(s.hud.textContent).toContain("Doesn't fit here");
+  });
+});
+
+describe('doors while driving (review)', () => {
+  const down = (s: ReturnType<typeof setup>, x: number, y: number) =>
+    (s.viewer.dom as unknown as EventTarget).dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0, isPrimary: true, pointerId: 1, pointerType: 'mouse', clientX: x, clientY: y }));
+
+  it('a click on a door leaf opens that door instead of steering the car', () => {
+    const toggled: string[] = [];
+    const s = setup([pieceA], { pickDoor: (ev) => (ev.clientX === 1 ? 'door-master' : null), toggleDoor: (id) => void toggled.push(id) });
+    s.drive.enable(true);
+    const before = s.drive.pose();
+    down(s, 1, 1);
+    for (let i = 0; i < 10; i++) s.frame();
+    expect(toggled).toEqual(['door-master']);
+    expect(s.drive.pose()).toEqual(before);
+    // anywhere else still steers (looking straight down at a point 1 m ahead)
+    const cam = s.viewer.camera();
+    const r = (before.yaw * Math.PI) / 180;
+    const ahead = { x: before.x - Math.sin(r) * 1000, z: before.z + Math.cos(r) * 1000 };
+    cam.position.set(ahead.x / 1000, 10, ahead.z / 1000);
+    cam.up.set(0, 0, -1);
+    cam.lookAt(ahead.x / 1000, 0, ahead.z / 1000);
+    cam.updateMatrixWorld();
+    down(s, 500, 500);
+    for (let i = 0; i < 10; i++) s.frame();
+    expect(toggled).toEqual(['door-master']);
+    expect(s.drive.pose()).not.toEqual(before);
+  });
+
+  it('driving into a closed door says how to open it', () => {
+    const s = setup([pieceA], { pickDoor: () => null, toggleDoor: () => {} });
+    s.drive.enable(true);
+    const p = s.drive.pose();
+    // turn round to face the closed main door
+    s.drive.place({ ...p, yaw: p.yaw + 180 });
+    expect(s.drive.blocked()).toBeNull();
+    s.key('keydown', 'KeyW');
+    for (let i = 0; i < 60; i++) s.frame();
+    expect(s.hud.textContent).toContain('Closed door — click it to open');
+    expect(DOOR_HINT).toBe('Closed door — click it to open');
+    // once the door is open the hint goes
+    s.key('keyup', 'KeyW');
+    s.doors.toggle('door-main', []);
+    for (let i = 0; i < 40; i++) s.doors.tick(16);
+    expect(s.hud.textContent).not.toContain('Closed door');
+  });
+});
+
+describe('car mesh', () => {
+  it('draws the footprint outline as line segments (WebGPU has no LineLoop): four closed edges', () => {
+    const car = createCarMesh();
+    const kinds: string[] = [];
+    car.root.traverse((o) => void kinds.push(o.type));
+    expect(kinds).not.toContain('LineLoop');
+    let seg: { geometry: { getAttribute(n: string): { count: number; getX(i: number): number; getZ(i: number): number } } } | null = null;
+    car.root.traverse((o) => {
+      if (o.type === 'LineSegments') seg = o as unknown as typeof seg;
+    });
+    const pos = seg!.geometry.getAttribute('position');
+    expect(pos.count).toBe(8);
+    // each segment ends where the next starts, and the last returns to the first corner
+    for (let i = 0; i < 4; i++) {
+      const j = ((i + 1) % 4) * 2;
+      expect([pos.getX(i * 2 + 1), pos.getZ(i * 2 + 1)]).toEqual([pos.getX(j), pos.getZ(j)]);
+    }
+    car.dispose();
+  });
+});
+
 describe('mainDoorInside', () => {
   it('is 600 mm inside the main door, facing in, and free', () => {
     const p = mainDoorInside(UNIT8);
@@ -345,9 +444,9 @@ const pieceA: Piece = {
   x: 5029, z: 4865, rot: 0, elevation: 300, locked: false,
 };
 
-function setup() {
+function setup(pieces: Piece[] = [pieceA], extra: Partial<Parameters<typeof createDrive>[0]> = {}) {
   const stub = viewerStub();
-  const store = createStore({ ...defaultLayout(), pieces: [pieceA] });
+  const store = createStore({ ...defaultLayout(), pieces });
   const win = new EventTarget();
   const hud = { textContent: '', hidden: true } as unknown as HTMLElement;
   let enabledPointer = true;
@@ -366,6 +465,7 @@ function setup() {
     hud,
     announce,
     win,
+    ...extra,
   });
   const key = (type: string, code: string) => win.dispatchEvent(Object.assign(new Event(type), { code, key: code }));
   return { ...stub, store, drive, doors, win, hud, announce, said: () => said, key, pointerOn: () => enabledPointer };
