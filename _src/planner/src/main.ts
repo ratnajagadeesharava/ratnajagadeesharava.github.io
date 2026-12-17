@@ -1,5 +1,5 @@
 import './styles.css';
-import { defaultLayout } from './layout/defaults';
+import { loadLibrary } from './layout/serialize';
 import { createStore } from './layout/store';
 import { UNIT8 } from './plan/unit8';
 import { createViewer } from './render/renderer';
@@ -11,6 +11,7 @@ import { attachPointer } from './interact/pointer';
 import { createMeasure } from './interact/measure';
 import { attachWallPicker } from './ui/paint';
 import { mountPanel } from './ui/panel';
+import { mountLayouts, showBanner } from './ui/layouts';
 import { buildFitWorld } from './fit/fit';
 import type { Piece } from './layout/types';
 
@@ -23,6 +24,27 @@ function showMessage(text: string): void {
   el.hidden = false;
 }
 
+/** localStorage, or a throwaway in-memory store where the browser refuses it (saves then fail visibly). */
+function browserStorage(): Storage {
+  try {
+    return window.localStorage;
+  } catch {
+    const m = new Map<string, string>();
+    return {
+      get length() {
+        return m.size;
+      },
+      clear: () => m.clear(),
+      getItem: (k) => m.get(k) ?? null,
+      key: (i) => [...m.keys()][i] ?? null,
+      removeItem: (k) => void m.delete(k),
+      setItem: () => {
+        throw new Error('browser storage is unavailable');
+      },
+    };
+  }
+}
+
 async function main(): Promise<void> {
   const canvas = document.getElementById('view') as HTMLCanvasElement | null;
   const viewer = canvas ? await createViewer(canvas, UNIT8) : null;
@@ -31,7 +53,11 @@ async function main(): Promise<void> {
     return;
   }
 
-  const store = createStore(defaultLayout());
+  const storage = browserStorage();
+  const { lib, warning } = loadLibrary(storage);
+  const store = createStore(lib.layouts[lib.active]!);
+  const stage = viewer.dom.parentElement ?? document.body;
+  if (warning) showBanner(stage, warning);
   const shell = buildShell(UNIT8, store.get(), viewer.requestRender);
   viewer.scene.add(shell.root);
   setSun(store.get().sunAngle);
@@ -54,7 +80,8 @@ async function main(): Promise<void> {
 
   const picker = attachWallPicker(viewer, shell, furniture, measure);
   const panel = document.getElementById('panel');
-  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker });
+  const layouts = mountLayouts({ viewer, store, storage, library: lib, bannerHost: stage });
+  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts] });
   viewer.requestRender();
 
   if (import.meta.env.DEV) {
@@ -89,6 +116,7 @@ async function main(): Promise<void> {
       pointer,
       measure,
       picker,
+      layouts,
       addPiece,
       frames: () => viewer.frames(),
     };

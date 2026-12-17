@@ -5,9 +5,16 @@ import type { Bounds } from '../render/lights';
 
 export type View = 'top' | 'orbit' | 'walk';
 
+/** What the render loop and the pointer need from a view's controls. */
+export interface ViewControls {
+  enabled: boolean;
+  /** Called every animation frame (damping, walking). */
+  update(): unknown;
+}
+
 export interface ViewRig {
   camera: Camera;
-  controls: OrbitControls;
+  controls: ViewControls;
   resize(w: number, h: number): void;
 }
 
@@ -18,7 +25,7 @@ const TOP_HEIGHT = 40;
 const centre = (b: Bounds) => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 });
 
 /** Straight down, orthographic, with MapControls (pan and zoom, no rotation). Plan z points down the screen. */
-export function createTop(dom: HTMLElement, b: Bounds): ViewRig {
+export function createTop(dom: HTMLElement, b: Bounds): ViewRig & { controls: OrbitControls } {
   const c = centre(b);
   const cam = new OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
   cam.up.set(0, 0, -1);
@@ -52,7 +59,7 @@ export function createTop(dom: HTMLElement, b: Bounds): ViewRig {
 }
 
 /** Perspective orbit around the flat's centre, damped, never below 85° from vertical. */
-export function createOrbit(dom: HTMLElement, b: Bounds): ViewRig {
+export function createOrbit(dom: HTMLElement, b: Bounds): ViewRig & { controls: OrbitControls } {
   const c = centre(b);
   const cam = new PerspectiveCamera(50, 1, 0.05, 200);
   const diag = Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ);

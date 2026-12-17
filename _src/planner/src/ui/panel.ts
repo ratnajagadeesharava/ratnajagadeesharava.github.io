@@ -28,6 +28,8 @@ export interface PanelContext {
   pointer: Pointer;
   measure: Measure;
   picker: WallPicker;
+  /** Sections shown above View (the Layouts section). */
+  top?: HTMLElement[];
 }
 
 /** Bottom-sheet heights (px): collapsed shows just the handle bar. */
@@ -39,7 +41,8 @@ const MOBILE = '(max-width: 767px)';
 export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   const { viewer, shell, store, world, pointer, measure, picker } = ctx;
   const plan = world.plan;
-  const ceilingVisible = () => viewer.view() === 'walk';
+  // the one rule for the ceiling: shown only in Walk, and only while its box is ticked
+  const ceilingVisible = () => viewer.view() === 'walk' && ceilingBox.checked;
 
   // ---- header: sheet handle, title, undo / redo
   const undo = el('button', { type: 'button', class: 'btn icon', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', onclick: () => store.undo() }, ['↶']);
@@ -48,10 +51,10 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   const header = el('div', { class: 'panel-head' }, [handle, el('strong', { class: 'panel-title' }, ['Controls']), el('div', { class: 'inline' }, [undo, redo])]);
 
   // ---- View
-  const views: { id: View; label: string; disabled?: boolean }[] = [
-    { id: 'top', label: 'Top' },
-    { id: 'orbit', label: 'Orbit' },
-    { id: 'walk', label: 'Walk', disabled: true },
+  const views: { id: View; label: string; title: string }[] = [
+    { id: 'top', label: 'Top', title: 'Plan view from above' },
+    { id: 'orbit', label: 'Orbit', title: 'Turn around the flat' },
+    { id: 'walk', label: 'Walk', title: 'Walk through at eye height (WASD, or the on-screen stick on touch)' },
   ];
   const viewBtns = views.map((v) =>
     el(
@@ -60,8 +63,7 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
         type: 'button',
         class: 'seg-btn',
         'data-view': v.id,
-        disabled: v.disabled,
-        title: v.disabled ? 'Coming soon' : null,
+        title: v.title,
         onclick: async () => {
           await viewer.setView(v.id);
           shell.setCeiling(store.get().ceilingColor, ceilingVisible());
@@ -77,7 +79,7 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   };
   const ceilId = uid('ceil');
   const ceilingBox = el('input', { id: ceilId, type: 'checkbox', checked: true, disabled: true });
-  ceilingBox.addEventListener('change', () => shell.setCeiling(store.get().ceilingColor, ceilingBox.checked && ceilingVisible()));
+  ceilingBox.addEventListener('change', () => shell.setCeiling(store.get().ceilingColor, ceilingVisible()));
 
   const sunId = uid('sun');
   const sun = el('input', { id: sunId, type: 'range', min: 0, max: 359, step: 1 });
@@ -136,7 +138,7 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   const roomsBody = el('div');
   const roomsSec = section('Rooms', [roomsBody]);
 
-  const scroll = el('div', { class: 'panel-scroll' }, [viewSec, unitsSec, addSec, selSec, paintSec, floorSec, roomsSec]);
+  const scroll = el('div', { class: 'panel-scroll' }, [...(ctx.top ?? []), viewSec, unitsSec, addSec, selSec, paintSec, floorSec, roomsSec]);
   root.replaceChildren(header, scroll);
 
   // ---- updates, coalesced to one per frame (drags change the store every frame)
@@ -169,7 +171,7 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
 
   let prev: Layout = store.get();
   store.subscribe((l) => {
-    syncShell(shell, plan, prev, l, ceilingVisible() && ceilingBox.checked);
+    syncShell(shell, plan, prev, l, ceilingVisible());
     if (l.sunAngle !== prev.sunAngle) setSun(l.sunAngle);
     prev = l;
     schedule();

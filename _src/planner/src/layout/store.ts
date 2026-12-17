@@ -5,6 +5,8 @@ export interface Store {
   set(next: Layout, opts?: { history?: boolean }): void;
   undo(): boolean;
   redo(): boolean;
+  /** Replaces the layout and forgets all history (switching layouts: undo must not cross into another). */
+  reset(next: Layout): void;
   subscribe(fn: (l: Layout) => void): () => void;
 }
 
@@ -54,6 +56,13 @@ export function createStore(initial: Layout): Store {
       cur = next;
       emit();
       return true;
+    },
+    reset(next) {
+      past.length = 0;
+      future = [];
+      pending = null;
+      cur = next;
+      emit();
     },
     subscribe(fn) {
       subs.add(fn);

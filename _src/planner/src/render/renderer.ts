@@ -10,10 +10,9 @@ import {
   WebGPURenderer,
   type Camera,
 } from 'three/webgpu';
-import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Plan } from '../plan/types';
 import { UNIT8 } from '../plan/unit8';
-import { createOrbit, createTop, type View, type ViewRig } from '../views/views';
+import { createOrbit, createTop, type View, type ViewControls, type ViewRig } from '../views/views';
 import { createLights, setSunShadows } from './lights';
 import { planBounds } from './shell';
 import { DPR_CAP, pickTier, type Tier } from './tier';
@@ -34,7 +33,9 @@ export interface Viewer {
   /** The current view. */
   view(): View;
   /** The active view's controls (disable them while dragging a piece). */
-  controls(): OrbitControls;
+  controls(): ViewControls;
+  /** Draws one frame right now, synchronously (screenshots). */
+  renderNow(): void;
   /** Frames drawn since start (render-on-demand check). */
   frames(): number;
   /** Runs after every drawn frame (HTML overlays follow the camera here). Returns an unsubscribe. */
@@ -103,17 +104,34 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
   const bounds = planBounds(plan);
   createLights(scene, tier, bounds, requestRender);
 
-  const rigs: Record<'top' | 'orbit', ViewRig> = { top: createTop(canvas, bounds), orbit: createOrbit(canvas, bounds) };
-  let view: 'top' | 'orbit' = 'orbit';
-  let active = rigs.orbit;
+  const rigs: Partial<Record<View, ViewRig>> = { top: createTop(canvas, bounds), orbit: createOrbit(canvas, bounds) };
+  let view: View = 'orbit';
+  let active: ViewRig = rigs.orbit!;
   active.controls.enabled = true;
+
+  // Ambient occlusion (high tier, Orbit and Walk): loaded on first need, then used by draw().
+  let ao: { render(cam: Camera): boolean } | null = null;
+  let aoLoading = false;
+  const loadAO = () => {
+    if (tier !== 'high' || view === 'top' || aoLoading) return;
+    aoLoading = true;
+    import('./ao')
+      .then((m) => {
+        ao = m.createAO(renderer, scene);
+        requestRender();
+      })
+      .catch((err: unknown) => console.warn('planner: ambient occlusion unavailable', err));
+  };
+  const draw = (cam: Camera) => {
+    if (!(ao && view !== 'top' && ao.render(cam))) renderer.render(scene, cam);
+  };
 
   const resize = () => {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h, false);
-    for (const r of Object.values(rigs)) r.resize(w, h);
+    for (const r of Object.values(rigs)) r?.resize(w, h);
     requestRender();
   };
   resize();
@@ -143,10 +161,13 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
     lastPos.copy(cam.position);
     lastQuat.copy(cam.quaternion);
     lastZoom = cam.zoom;
-    renderer.render(scene, cam);
+    draw(cam);
     frames++;
     for (const fn of afterRender) fn();
+    if (!ao) loadAO();
   });
+
+  let viewSeq = 0;
 
   return {
     renderer,
@@ -156,11 +177,24 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
     dom: canvas,
     requestRender,
     async setView(v) {
-      // Walk mode arrives later; until then it is a no-op.
-      if (v === 'walk' || v === view) return;
+      if (v === view) return;
+      const seq = ++viewSeq;
+      let rig = rigs[v];
+      if (!rig && v === 'walk') {
+        try {
+          const { createWalk } = await import('../views/walk');
+          rig = rigs.walk ??= createWalk(canvas.parentElement ?? document.body, plan, requestRender);
+          rig.resize(canvas.clientWidth, canvas.clientHeight);
+        } catch (err) {
+          console.warn('planner: walk mode unavailable', err);
+          return;
+        }
+      }
+      // a later click won while this one was loading
+      if (!rig || seq !== viewSeq) return;
       active.controls.enabled = false;
       view = v;
-      active = rigs[v];
+      active = rig;
       active.controls.enabled = true;
       // wall shadows would paint grey blocks over the floors in the plan view
       setSunShadows(v !== 'top');
@@ -169,6 +203,10 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
     camera: () => active.camera,
     view: () => view,
     controls: () => active.controls,
+    renderNow() {
+      draw(active.camera);
+      frames++;
+    },
     frames: () => frames,
     onRender(fn) {
       afterRender.add(fn);
