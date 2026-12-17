@@ -16,11 +16,11 @@ import {
   BASIN_H,
   BASIN_W,
   CEILING,
-  COLUMN_LEN,
+  COLUMN,
   COLUMN_PROJECTION,
-  COUNTER_D,
+  COUNTER_DEPTH,
   COUNTER_H,
-  DOOR_BEDROOM,
+  DOOR_BED,
   DOOR_H,
   DOOR_MAIN,
   DOOR_TOILET,
@@ -279,9 +279,9 @@ const openings: Opening[] = [
   // interior
   door('door-toilet1', 'bed1-t1', 1515 - TOP, DOOR_TOILET, 'end', 'toilet1'),
   door('door-toilet2', 't2-bed2', 1515 - TOP, DOOR_TOILET, 'end', 'toilet2'),
-  door('door-bed1', 'bed1-door-wall', BED_B - DOOR_BEDROOM / 2 - Z_TB, DOOR_BEDROOM, 'end', 'bed1'),
-  door('door-bed2', 'bed2-door-wall', BED_B - DOOR_BEDROOM / 2 - Z_TB, DOOR_BEDROOM, 'end', 'bed2'),
-  door('door-master', 'mbr-door-wall', 7043 - Z_LIV_B, DOOR_BEDROOM, 'start', 'master'),
+  door('door-bed1', 'bed1-door-wall', BED_B - DOOR_BED / 2 - Z_TB, DOOR_BED, 'end', 'bed1'),
+  door('door-bed2', 'bed2-door-wall', BED_B - DOOR_BED / 2 - Z_TB, DOOR_BED, 'end', 'bed2'),
+  door('door-master', 'mbr-door-wall', 7043 - Z_LIV_B, DOOR_BED, 'start', 'master'),
   door('door-toiletM', 'mbr-tm', 8982 - Z_TM_T, DOOR_TOILET, 'start', 'toiletM'),
   door('door-utility', 'kit-util', 8079 - STORE_R, DOOR_UTILITY, 'start', 'utility'),
   win('win-kitchen-utility', 'kit-util', 9609 - STORE_R, 900),
@@ -291,8 +291,8 @@ const openings: Opening[] = [
 const wcAgainstTop = (id: string, r: RoomId, cx: number) => ob(id, 'wc', r, rect(cx - WC_W / 2, 0, cx + WC_W / 2, WC_D), WC_H);
 const obstacles: Obstacle[] = [
   // kitchen L-counter, as two convex pieces: along the right wall, and along the utility wall
-  ob('counter-side', 'counter', 'kitchen', rect(KIT_R - COUNTER_D, MASTER_T, KIT_R, KIT_B), COUNTER_H),
-  ob('counter-back', 'counter', 'kitchen', rect(8510, KIT_B - COUNTER_D, KIT_R - COUNTER_D, KIT_B), COUNTER_H),
+  ob('counter-side', 'counter', 'kitchen', rect(KIT_R - COUNTER_DEPTH, MASTER_T, KIT_R, KIT_B), COUNTER_H),
+  ob('counter-back', 'counter', 'kitchen', rect(8510, KIT_B - COUNTER_DEPTH, KIT_R - COUNTER_DEPTH, KIT_B), COUNTER_H),
   ob('sink-utility', 'sink', 'utility', rect(UTIL_R - 740, 9100, UTIL_R, 10000), SINK_H),
   // Toilet I: WC top-left, shower top-right, basin on the right wall
   wcAgainstTop('wc-toilet1', 'toilet1', 4017),
@@ -307,10 +307,10 @@ const obstacles: Obstacle[] = [
   ob('basin-toiletM', 'basin', 'toiletM', rect(TM_R - BASIN_D, 9087 - BASIN_W / 2, TM_R, 9087 + BASIN_W / 2), BASIN_H),
   ob('wc-toiletM', 'wc', 'toiletM', rect(4906 - WC_W / 2, MASTER_B - WC_D, 4906 + WC_W / 2, MASTER_B), WC_H),
   // columns, standing proud of the wall face
-  ob('col-bed2', 'column', 'bed2', rect(BED2_R - COLUMN_PROJECTION, 0, BED2_R, COLUMN_LEN), CEILING),
+  ob('col-bed2', 'column', 'bed2', rect(BED2_R - COLUMN_PROJECTION, 0, BED2_R, COLUMN.len), CEILING),
   // the left-wall column straddles the living / master partition: one piece on each side
-  ob('col-living', 'column', 'living', rect(0, Z_LIV_B - COLUMN_LEN / 2, COLUMN_PROJECTION, LIV_B), CEILING),
-  ob('col-master', 'column', 'master', rect(0, MASTER_T, COLUMN_PROJECTION, Z_LIV_B + COLUMN_LEN / 2), CEILING),
+  ob('col-living', 'column', 'living', rect(0, Z_LIV_B - COLUMN.len / 2, COLUMN_PROJECTION, LIV_B), CEILING),
+  ob('col-master', 'column', 'master', rect(0, MASTER_T, COLUMN_PROJECTION, Z_LIV_B + COLUMN.len / 2), CEILING),
 ];
 
 // ---- slabs and context ----------------------------------------------------
