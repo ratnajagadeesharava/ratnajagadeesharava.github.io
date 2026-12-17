@@ -88,17 +88,18 @@ export function moveBody(b: Body, from: Pose, to: Pose, w: DriveWorld): { pose: 
   let hit: Solid | null = null;
   for (let i = 0; i < steps; i++) {
     const yaw = pose.yaw + sy;
-    const tries: Pose[] = [
-      { x: pose.x + sx, z: pose.z + sz, yaw },
-      { x: pose.x + sx, z: pose.z, yaw },
-      { x: pose.x, z: pose.z + sz, yaw },
-    ];
+    // New yaw first, then the same translations keeping the old yaw (turning must not pin the body to a wall).
+    const tries: Pose[] = [];
+    for (const y of sy === 0 ? [yaw] : [yaw, pose.yaw])
+      tries.push({ x: pose.x + sx, z: pose.z + sz, yaw: y }, { x: pose.x + sx, z: pose.z, yaw: y }, { x: pose.x, z: pose.z + sz, yaw: y });
     let moved = false;
     for (let k = 0; k < tries.length; k++) {
-      if (k > 0 && (k === 1 ? sx : sz) === 0) continue;
-      const blocker = collides(b, tries[k]!, w);
+      const t = tries[k]!;
+      if (k % 3 === 1 && sx === 0) continue;
+      if (k % 3 === 2 && sz === 0) continue;
+      const blocker = collides(b, t, w);
       if (!blocker) {
-        pose = tries[k]!;
+        pose = t;
         moved = true;
         break;
       }

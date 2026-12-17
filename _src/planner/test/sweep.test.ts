@@ -64,6 +64,15 @@ describe('car sweep', () => {
     expect(collides(person, r.pose, w)).toBeNull();
   });
 
+  it('keeps sliding along a wall while turning', () => {
+    const w = driveWorld(synth([rect(-5000, 300, 5000, 415)]), [], []);
+    const start = { x: 0, z: 75, yaw: 0 };
+    expect(collides(person, start, w)).toBeNull();
+    const r = moveBody(person, start, { x: 100, z: 75, yaw: 30 }, w);
+    expect(r.pose.x).toBeGreaterThan(0);
+    expect(collides(person, r.pose, w)).toBeNull();
+  });
+
   it('height bands: vacuum passes under a raised piece, person blocked, both pass a rug', () => {
     const shelf = box({ id: 's', elevation: 150, h: 600, w: 1000, d: 1000 });
     const rug = box({ id: 'r', h: 8, w: 1000, d: 1000 });
