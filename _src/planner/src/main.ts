@@ -157,7 +157,6 @@ async function main(): Promise<void> {
   const driveHud = document.createElement('div');
   driveHud.className = 'drive-hud';
   driveHud.hidden = true;
-  driveHud.setAttribute('aria-live', 'polite');
   stage.append(driveHud);
   let drive: Drive | null = null;
   let driveLoading: Promise<Drive> | null = null;

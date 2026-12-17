@@ -10,30 +10,25 @@
 import { Plane, Raycaster, Vector2, Vector3 } from 'three/webgpu';
 import type { ContextWorld } from '../context/types';
 import { collectSolids, type FitWorld, type Solid } from '../fit/fit';
-import { doorHinge } from '../fit/fronts';
+import { doorHinge, leafPoly } from '../fit/fronts';
+import { convexOverlap } from '../fit/geometry';
 import type { Pointer } from '../interact/pointer';
 import type { Store } from '../layout/store';
 import type { Piece } from '../layout/types';
 import type { Plan, Vec2 } from '../plan/types';
 import type { Viewer } from '../render/renderer';
 import { createCarMesh } from './carMesh';
-import { ARRIVE, BODY_LABELS, BODY_PRESETS, CAR_SPEED, CAR_TURN, SUBSTEP } from './constants';
+import { ARRIVE, BODY_LABELS, BODY_PRESETS, CAR_SPEED, CAR_TURN } from './constants';
 import { holdLatch, type DoorState } from './doorState';
 import type { FrontState } from './frontState';
 import { bodyText, hudText, type Narrowest } from './hud';
-import { bodyPoly, clipArea, collides, driveWorld, moveBody, overlapping, sideGaps, type Body, type DriveWorld, type Pose } from './sweep';
-import { convexOverlap } from '../fit/geometry';
+import { bodyPoly, collides, driveWorld, moveBody, sideGaps, type Body, type DriveWorld, type Pose } from './sweep';
 import { createTrail } from './trail';
 
 export type { Body, Pose } from './sweep';
 
 const M = 1 / 1000;
 const DEG = 180 / Math.PI;
-/** How far (mm) the car is pushed out when something (a closing door) has landed on it. */
-const ESCAPE_MAX = 600;
-const PLACE_MAX = 1500;
-const ESCAPE_STEP = 20;
-const ESCAPE_DIRS = 16;
 const INSIDE = 600;
 /** Frames without a pose change before the hold is released. */
 const SETTLE_FRAMES = 2;
@@ -88,173 +83,13 @@ export function mainDoorInside(plan: Plan): Pose {
   return { x: c.x + h.open.x * INSIDE, z: c.z + h.open.z * INSIDE, yaw: yawToward(h.open.x, h.open.z) };
 }
 
-const YAW_STEP = 5;
-/** Depth change (mm) that counts as a real decrease, not rounding. */
-const DEPTH_EPS = 0.01;
-const TINY = 1e-6;
-
-const dot = (v: Vec2, n: Vec2) => v.x * n.x + v.z * n.z;
-const minDot = (poly: Vec2[], n: Vec2) => poly.reduce((m, v) => Math.min(m, dot(v, n)), Infinity);
-const maxDot = (poly: Vec2[], n: Vec2) => poly.reduce((m, v) => Math.max(m, dot(v, n)), -Infinity);
-
-/** One overlapped solid polygon, with the exit direction fixed when the overlap was found. */
-interface Track {
-  /** Unit exit normal: from the polygon towards the side the body's centre was on. */
-  n: Vec2;
-  /** Polygon's far extent along n, and its centroid's position along n. */
-  top: number;
-  mid: number;
-  /** Current penetration: how far the body must still move along n to clear the polygon. */
-  depth: number;
-  /** The centre started strictly on the exit side (false only for a dead-centre start). */
-  strict: boolean;
-}
-
-/**
- * The exit direction for a polygon the body overlaps: among the polygon's edge normals whose
- * side the body's centre is on, the one with the least penetration (an SAT minimum translation
- * restricted to the centre's side). A body centred exactly on it takes the shallowest axis.
- */
-function track(poly: Vec2[], body: Vec2[], centre: Vec2): Track {
-  const cen = { x: poly.reduce((a, v) => a + v.x, 0) / poly.length, z: poly.reduce((a, v) => a + v.z, 0) / poly.length };
-  for (const strict of [true, false]) {
-    let best: Track | null = null;
-    for (let i = 0; i < poly.length; i++) {
-      const p = poly[i]!;
-      const q = poly[(i + 1) % poly.length]!;
-      const len = Math.hypot(q.x - p.x, q.z - p.z);
-      if (len === 0) continue;
-      for (const sgn of [1, -1]) {
-        const n = { x: (sgn * (q.z - p.z)) / len, z: (sgn * -(q.x - p.x)) / len };
-        const side = dot(centre, n) - dot(cen, n);
-        if (strict ? side <= TINY : side < -TINY) continue;
-        const top = maxDot(poly, n);
-        const depth = top - minDot(body, n);
-        if (!best || depth < best.depth) best = { n, top, mid: dot(cen, n), depth, strict };
-      }
-    }
-    if (best) return best;
-  }
-  return { n: { x: 0, z: 1 }, top: maxDot(poly, { x: 0, z: 1 }), mid: cen.z, depth: Infinity, strict: false };
-}
-
-/**
- * A move that starts overlapping something (a carried piece placed where it does not fit, a door
- * leaf closed onto the car). Per overlapped polygon (walls, pieces, fronts and leaves alike) the
- * exit side is fixed at the start: the side the body's centre is on. Every substep must
- *  - enter no solid the body was not already in,
- *  - keep the centre on each polygon's exit side,
- *  - not deepen any polygon's penetration along its fixed exit normal (one polygon's gain can
- *    never pay for another's loss), and not grow the part outside the outline,
- *  - and strictly reduce at least one of them; otherwise the car stays still.
- * Once clear, the rest of the move is a normal moveBody. `free` says whether the end pose
- * overlaps nothing.
- */
-export function escapeMove(body: Body, from: Pose, to: Pose, w: DriveWorld): { pose: Pose; hit: Solid | null; free: boolean } {
-  const set = overlapping(body, from, w);
-  if (!set.solids.length && !set.outside) return { ...moveBody(body, from, to, w), free: true };
-  const poly0 = bodyPoly(body, from);
-  const c0 = { x: from.x, z: from.z };
-  const tracks: Track[] = [];
-  const rest: Solid[] = [];
-  for (const s of w.solids) {
-    if (!set.solids.includes(s)) {
-      rest.push(s);
-      continue;
-    }
-    const keep: Vec2[][] = [];
-    for (const sp of s.polys) {
-      if (convexOverlap(poly0, sp)) tracks.push(track(sp, poly0, c0));
-      else keep.push(sp);
-    }
-    if (keep.length) rest.push({ ...s, polys: keep });
-  }
-  const restWorld: DriveWorld = { solids: rest, outline: set.outside ? null : w.outline };
-  const outsideOf = (poly: Vec2[]) => (set.outside && w.outline ? Math.max(0, body.w * body.d - clipArea(w.outline, poly)) : 0);
-  let outside = outsideOf(poly0);
-
-  const dx = to.x - from.x;
-  const dz = to.z - from.z;
-  const dyaw = shortestTurn(from.yaw, to.yaw);
-  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / SUBSTEP), Math.ceil(Math.abs(dyaw) / YAW_STEP));
-  const sx = dx / steps;
-  const sz = dz / steps;
-  const sy = dyaw / steps;
-  let pose = { ...from };
-  let hit: Solid | null = set.solids[0] ?? null;
-
-  /** New depths if `t` is allowed, else null. */
-  const judge = (t: Pose): { depths: number[]; outside: number } | null => {
-    const bp = bodyPoly(body, t);
-    let better = false;
-    const depths: number[] = [];
-    for (const tr of tracks) {
-      const side = dot(t, tr.n) - tr.mid;
-      if (tr.strict ? side <= TINY : side < -TINY) return null;
-      const d = tr.top - minDot(bp, tr.n);
-      if (d > Math.max(tr.depth, 0) + TINY) return null;
-      if (tr.depth > 0 && d < tr.depth - DEPTH_EPS) better = true;
-      depths.push(d);
-    }
-    const out = outsideOf(bp);
-    if (out > outside + TINY) return null;
-    if (out < outside - DEPTH_EPS) better = true;
-    return better ? { depths, outside: out } : null;
-  };
-
-  for (let i = 0; i < steps; i++) {
-    const tries: Pose[] = [];
-    for (const y of sy === 0 ? [pose.yaw] : [pose.yaw + sy, pose.yaw]) {
-      tries.push({ x: pose.x + sx, z: pose.z + sz, yaw: y });
-      if (sx !== 0 && sz !== 0) tries.push({ x: pose.x + sx, z: pose.z, yaw: y }, { x: pose.x, z: pose.z + sz, yaw: y });
-    }
-    let moved = false;
-    for (const t of tries) {
-      const blocker = collides(body, t, restWorld);
-      if (blocker) {
-        hit ??= blocker;
-        continue;
-      }
-      const ok = judge(t);
-      if (!ok) continue;
-      ok.depths.forEach((d, k) => (tracks[k]!.depth = d));
-      outside = ok.outside;
-      pose = t;
-      moved = true;
-      break;
-    }
-    if (!moved) break;
-    if (!collides(body, pose, w)) {
-      const r = moveBody(body, pose, to, w);
-      return { pose: r.pose, hit: r.hit ?? hit, free: true };
-    }
-  }
-  return { pose, hit, free: !collides(body, pose, w) };
-}
-
-/**
- * The nearest pose (same yaw) within `max` mm that overlaps nothing and that the car can reach
- * by an escapeMove (never across a wall or leaf its centre is not already past), or null.
- */
-export function freePose(body: Body, p: Pose, w: DriveWorld, max = PLACE_MAX): Pose | null {
-  if (!collides(body, p, w)) return p;
-  for (let r = ESCAPE_STEP; r <= max; r += ESCAPE_STEP)
-    for (let i = 0; i < ESCAPE_DIRS; i++) {
-      const a = (i / ESCAPE_DIRS) * 2 * Math.PI;
-      const q = { x: p.x + Math.cos(a) * r, z: p.z + Math.sin(a) * r, yaw: p.yaw };
-      if (collides(body, q, w)) continue;
-      const m = escapeMove(body, p, q, w);
-      if (m.free) return m.pose;
-    }
-  return null;
-}
-
 /**
  * One frame of driving. Keys win over the target. Towards a target the car turns at CAR_TURN
  * and moves at CAR_SPEED scaled by how well it faces the target (on the spot when it faces
- * away); it stops within ARRIVE. If the start pose already overlaps something, the car is first
- * pushed out to the nearest reachable free pose within ESCAPE_MAX; failing that it may only
- * make moves that shrink the overlap (escapeMove), so it can never pass through anything.
+ * away); it stops within ARRIVE. A car that overlaps anything (placed where it does not fit, a
+ * piece moved or a front opened onto it) does not move at all: it can never pass through a
+ * solid. Reset, another body, or moving the thing away frees it (the world is re-checked
+ * every frame).
  */
 export function stepDrive(
   state: { pose: Pose; target: Pose | null; keys: { f: number; turn: number } },
@@ -264,14 +99,10 @@ export function stepDrive(
 ): { pose: Pose; hit: Solid | null } {
   const { target, keys } = state;
   const dt = dtMs / 1000;
-  let start = state.pose;
-  let hit: Solid | null = null;
+  const start = state.pose;
   const inside = collides(body, start, w);
-  if (inside) {
-    hit = inside;
-    const free = freePose(body, start, w, ESCAPE_MAX);
-    if (free) start = free;
-  }
+  if (inside) return { pose: start, hit: inside };
+  const hit: Solid | null = null;
 
   let next: Pose | null = null;
   if (keys.f || keys.turn) {
@@ -296,8 +127,30 @@ export function stepDrive(
   }
   if (!next) return { pose: start, hit };
   next = { ...next, yaw: norm(next.yaw) };
-  const r = collides(body, start, w) ? escapeMove(body, start, next, w) : moveBody(body, start, next, w);
+  const r = moveBody(body, start, next, w);
   return { pose: { ...r.pose, yaw: norm(r.pose.yaw) }, hit: r.hit ?? hit };
+}
+
+/**
+ * How far door `id`'s leaf gets from angle `from` towards `to` (checked every 1°, so a slow
+ * frame cannot jump over anything) before it would overlap one of `blockers`; it stops at the
+ * last free step. Blockers the leaf already overlaps where it stands are ignored.
+ */
+export function leafReach(plan: Plan, id: string, from: number, to: number, blockers: Vec2[][]): number {
+  const h = doorHinge(plan, id);
+  if (!h || from === to) return to;
+  const here = leafPoly(h, from);
+  const live = blockers.filter((p) => !convexOverlap(here, p));
+  if (!live.length) return to;
+  const n = Math.ceil(Math.abs(to - from));
+  let ok = from;
+  for (let k = 1; k <= n; k++) {
+    const a = from + ((to - from) * k) / n;
+    const leaf = leafPoly(h, a);
+    if (live.some((p) => convexOverlap(leaf, p))) return ok;
+    ok = a;
+  }
+  return to;
 }
 
 /**
@@ -372,8 +225,10 @@ export function createDrive(ctx: DriveContext): Drive {
     return mainDoorInside(plan);
   }
 
-  let pose: Pose = freePose(body, start(), driveWorldNow()) ?? start();
+  let pose: Pose = start();
   car.setPose(pose);
+  // a door never swings onto the car while Drive is on (the hidden car does not stop doors)
+  doors.setLimit((id, from, to) => (on ? leafReach(plan, id, from, to, [bodyPoly(body, pose)]) : to));
 
   const blockedNow = () => collides(body, pose, driveWorldNow())?.name ?? null;
   const renderHud = () => {
@@ -539,12 +394,20 @@ export function createDrive(ctx: DriveContext): Drive {
       }
       renderHud();
     }),
-    doors.onChange(dirty),
-    fronts.onChange(dirty),
+    doors.onChange(() => {
+      dirty();
+      renderHud();
+    }),
+    fronts.onChange(() => {
+      dirty();
+      renderHud();
+    }),
   ];
 
   function place(p: Pose): void {
-    pose = freePose(body, p, driveWorldNow()) ?? p;
+    // no searching for a nearby spot: a pose that does not fit stays put and says so
+    pose = { ...p };
+    renderHud();
     car.setPose(pose);
     viewer.requestRender();
   }
@@ -555,8 +418,6 @@ export function createDrive(ctx: DriveContext): Drive {
     car.setBody(b);
     dirty();
     narrow = null;
-    // a bigger body may not fit where the old one stood
-    if (collides(body, pose, driveWorldNow())) place(pose);
     renderHud();
     viewer.requestRender();
     emit();
@@ -620,6 +481,7 @@ export function createDrive(ctx: DriveContext): Drive {
     },
     dispose() {
       enable(false);
+      doors.setLimit(null);
       latch.off();
       unsubs.forEach((u) => u());
       dom.removeEventListener('pointerdown', onDown as EventListener);

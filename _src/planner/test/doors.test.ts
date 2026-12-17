@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { UNIT8 } from '../src/plan/unit8';
 import { doorHinge, leafStop } from '../src/fit/fronts';
 import { DOOR_H } from '../src/plan/constants';
+import { convexOverlap } from '../src/fit/geometry';
 import { createDoorState, nearestDoor } from '../src/play/doorState';
+import { leafReach } from '../src/play/drive';
 import { createFrontState } from '../src/play/frontState';
 import type { Piece } from '../src/layout/types';
 
@@ -101,6 +103,56 @@ describe('door state', () => {
     const r = doors.toggle('door-master', [stuck]);
     expect(r.stoppedAt).toBe(0);
     expect(v.holds()).toBe(0);
+  });
+
+  it('a closing (or opening) leaf stops at an extra blocker (the car) and never overlaps it', () => {
+    const v = viewerStub();
+    const doors = createDoorState(UNIT8, v);
+    const h = doorHinge(UNIT8, 'door-master')!;
+    // a 350 mm square in the middle of the swing, 45° between closed and open
+    const dir = { x: (h.closed.x + h.open.x) / Math.SQRT2, z: (h.closed.z + h.open.z) / Math.SQRT2 };
+    const c = { x: h.hinge.x + dir.x * h.width * 0.6, z: h.hinge.z + dir.z * h.width * 0.6 };
+    const car = [
+      { x: c.x - 175, z: c.z - 175 }, { x: c.x + 175, z: c.z - 175 }, { x: c.x + 175, z: c.z + 175 }, { x: c.x - 175, z: c.z + 175 },
+    ];
+    const clear = () => doors.leaves(UNIT8).every((l) => !l.polys.some((p) => convexOverlap(p, car)));
+    // open it fully with nothing in the way, then the car drives into the swing
+    doors.toggle('door-master', []);
+    for (let i = 0; i < 40; i++) doors.tick(16);
+    expect(doors.angle('door-master')).toBe(90);
+    doors.setLimit((id, from, to) => leafReach(UNIT8, id, from, to, [car]));
+    doors.toggle('door-master', []); // close
+    for (let i = 0; i < 60; i++) {
+      doors.tick(100); // slow frames: up to 22.5° a frame must not jump over the car
+      expect(clear()).toBe(true);
+    }
+    const stopped = doors.angle('door-master');
+    expect(stopped).toBeGreaterThan(0);
+    expect(stopped).toBeLessThan(90);
+    expect(v.holds()).toBe(0);
+    // settle() (view switch) respects it too
+    doors.setLimit(null);
+    doors.toggle('door-master', []); // a part-open door closes first
+    doors.settle();
+    expect(doors.angle('door-master')).toBe(0);
+    doors.toggle('door-master', []); // then opens fully
+    doors.settle();
+    expect(doors.angle('door-master')).toBe(90);
+    doors.setLimit((id, from, to) => leafReach(UNIT8, id, from, to, [car]));
+    doors.toggle('door-master', []);
+    doors.settle();
+    expect(clear()).toBe(true);
+    expect(doors.angle('door-master')).toBeGreaterThan(0);
+    // opening from closed is stopped by the car as well
+    doors.setLimit(null);
+    doors.reset();
+    doors.setLimit((id, from, to) => leafReach(UNIT8, id, from, to, [car]));
+    doors.toggle('door-master', []);
+    for (let i = 0; i < 60; i++) {
+      doors.tick(100);
+      expect(clear()).toBe(true);
+    }
+    expect(doors.angle('door-master')).toBeLessThan(90);
   });
 
   it('holds return to 0 after reset() mid-animation, and settle() finishes at once', () => {

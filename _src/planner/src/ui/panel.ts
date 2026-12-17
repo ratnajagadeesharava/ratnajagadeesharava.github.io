@@ -279,11 +279,11 @@ function mountDrive(dc: DriveControl, ctx: PanelContext): { root: HTMLElement; u
   const select = el(
     'select',
     { id: selId },
-    [...choices.map((c) => el('option', { value: c }, [c === 'custom' ? 'Custom' : BODY_LABELS[c]])), el('option', { value: 'carry', hidden: true }, ['Carried piece'])],
+    [...choices.map((c) => el('option', { value: c }, [c === 'custom' ? 'Custom' : BODY_LABELS[c]])), el('option', { value: 'carry', hidden: true }, ['Carried'])],
   );
   const custom = { ...CUSTOM_DEFAULT };
   const dims = (['w', 'd', 'h'] as const).map((k) =>
-    lengthField(k === 'w' ? 'W' : k === 'd' ? 'D' : 'H', units, {
+    lengthField(k.toUpperCase(), units, {
       onCommit: (mm) => {
         custom[k] = mm;
         apply();
@@ -309,13 +309,13 @@ function mountDrive(dc: DriveControl, ctx: PanelContext): { root: HTMLElement; u
   });
   const load = () => dc.load();
 
-  const driveBtn = el('button', { type: 'button', class: 'btn', 'aria-pressed': 'false', title: 'Drive a body-sized car: cursor or W/S/A/D, Esc stops (C)' }, ['Drive (C)']);
+  const driveBtn = el('button', { type: 'button', class: 'btn', title: 'Cursor or W/S/A/D; Esc stops (C)' }, ['Drive (C)']);
   driveBtn.addEventListener('click', async () => {
     const d = await load();
     if (!d.enabled()) measure.clear();
     d.enable(!d.enabled());
   });
-  const carryBtn = el('button', { type: 'button', class: 'btn', title: 'Drive the selected piece from the main door' }, ['Carry selected piece']);
+  const carryBtn = el('button', { type: 'button', class: 'btn' }, ['Carry selected piece']);
   carryBtn.addEventListener('click', async () => {
     const id = pointer.selected();
     if (!id) return;
@@ -325,7 +325,7 @@ function mountDrive(dc: DriveControl, ctx: PanelContext): { root: HTMLElement; u
       d.enable(true);
     }
   });
-  const resetBtn = el('button', { type: 'button', class: 'btn', title: 'Back to the start, new run' }, ['Reset']);
+  const resetBtn = el('button', { type: 'button', class: 'btn' }, ['Reset']);
   resetBtn.addEventListener('click', () => dc.get()?.resetRun());
   const narrowOut = el('output', { class: 'mono hint', 'aria-live': 'polite' });
 
@@ -346,10 +346,11 @@ function mountDrive(dc: DriveControl, ctx: PanelContext): { root: HTMLElement; u
     // carrying shows as such; a carried piece that went away falls back to a preset
     if (d && b.key !== select.value) select.value = b.key;
     customRow.hidden = select.value !== 'custom';
-    for (const [i, k] of (['w', 'd', 'h'] as const).entries()) dims[i]!.set(custom[k]);
+    dims.forEach((f, i) => f.set(custom[(['w', 'd', 'h'] as const)[i]!]));
     driveBtn.setAttribute('aria-pressed', String(!!d?.enabled()));
-    driveBtn.disabled = viewer.view() === 'walk';
-    carryBtn.disabled = !pointer.selected() || viewer.view() === 'walk';
+    const walk = viewer.view() === 'walk';
+    driveBtn.disabled = walk;
+    carryBtn.disabled = walk || !pointer.selected();
     resetBtn.disabled = !d;
     narrowOut.textContent = narrowestText(d?.narrowest() ?? null, units());
   }

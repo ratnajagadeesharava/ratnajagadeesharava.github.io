@@ -36,7 +36,15 @@ export interface DoorState {
   leaves(plan: Plan): Solid[];
   /** Ids of the doors that have a leaf. */
   ids(): string[];
+  /**
+   * Something a moving leaf must stop at (the drive car), or null: given a motion from one angle
+   * to another, the limit returns how far the leaf may go. Used by tick() and settle().
+   */
+  setLimit(fn: DoorLimit | null): void;
 }
+
+/** How far (degrees) door `id` may swing from `from` towards `to`. */
+export type DoorLimit = (id: string, from: number, to: number) => number;
 
 /** One hold while anything animates; released when it stops. */
 export function holdLatch(viewer?: Holder): { on(): void; off(): void } {
@@ -77,6 +85,8 @@ export function createDoorState(plan: Plan, viewer?: Holder): DoorState {
   const latch = holdLatch(viewer);
   const emit = () => subs.forEach((f) => f());
   const moving = () => ids.some((id) => angles.get(id) !== targets.get(id));
+  let limit: DoorLimit | null = null;
+  const reach = (id: string, from: number, to: number) => (limit && from !== to ? limit(id, from, to) : to);
 
   return {
     angle: (id) => angles.get(id) ?? 0,
@@ -107,7 +117,11 @@ export function createDoorState(plan: Plan, viewer?: Holder): DoorState {
         const t = targets.get(id)!;
         if (a === t) continue;
         const step = DEG_PER_MS * dt;
-        angles.set(id, Math.abs(t - a) <= step ? t : a + Math.sign(t - a) * step);
+        const want = Math.abs(t - a) <= step ? t : a + Math.sign(t - a) * step;
+        const got = reach(id, a, want);
+        // stopped by a blocker: this is where the leaf stays
+        if (got !== want) targets.set(id, got);
+        angles.set(id, got);
         moved = true;
       }
       if (moved && !moving()) {
@@ -130,9 +144,16 @@ export function createDoorState(plan: Plan, viewer?: Holder): DoorState {
     },
     settle() {
       if (!moving()) return;
-      for (const id of ids) angles.set(id, targets.get(id)!);
+      for (const id of ids) {
+        const got = reach(id, angles.get(id)!, targets.get(id)!);
+        angles.set(id, got);
+        targets.set(id, got);
+      }
       latch.off();
       emit();
+    },
+    setLimit(fn) {
+      limit = fn;
     },
     leaves(p) {
       const out: Solid[] = [];

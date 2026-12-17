@@ -7,12 +7,12 @@ import type { Piece } from '../src/layout/types';
 import type { Vec2 } from '../src/plan/types';
 import { createStore } from '../src/layout/store';
 import { defaultLayout } from '../src/layout/defaults';
-import { bodyPoly, collides, driveWorld, overlapArea, overlapping, type Body, type DriveWorld, type Pose } from '../src/play/sweep';
+import { bodyPoly, collides, driveWorld, overlapping, type Body, type DriveWorld, type Pose } from '../src/play/sweep';
 import type { Solid } from '../src/fit/fit';
 import { ARRIVE, BODY_PRESETS } from '../src/play/constants';
 import { createDoorState } from '../src/play/doorState';
 import { createFrontState } from '../src/play/frontState';
-import { createDrive, freePose, mainDoorInside, openFrontSolids, stepDrive } from '../src/play/drive';
+import { createDrive, mainDoorInside, openFrontSolids, stepDrive } from '../src/play/drive';
 import type { Viewer } from '../src/render/renderer';
 import type { Pointer } from '../src/interact/pointer';
 
@@ -106,52 +106,36 @@ describe('stepDrive', () => {
     }
   });
 
-  it('escapes when a door leaf has closed onto the car', () => {
-    // the leaf's centre line sits 10 mm behind the car's centre: the car leaves forwards
+  it('does not move at all while it overlaps something (a leaf on the car), and drives once it is gone', () => {
     const leaf = { name: 'door', kind: 'leaf' as const, polys: [rect(-500, -30, 500, 10)], lo: 0, hi: 2100 };
     const w = driveWorld(synth([]), [], [leaf]);
-    let pose: Pose = { x: 0, z: 0, yaw: 0 };
-    expect(collides(person, pose, w)).not.toBeNull();
-    pose = stepDrive({ pose, target: null, keys: { f: 1, turn: 0 } }, person, w, 16).pose;
-    expect(collides(person, pose, w)).toBeNull();
-    const before = pose;
-    // and keeps driving normally afterwards
-    pose = stepDrive({ pose, target: null, keys: { f: 1, turn: 0 } }, person, w, 100).pose;
-    expect(collides(person, pose, w)).toBeNull();
-    expect(pose).not.toEqual(before);
+    const start: Pose = { x: 0, z: 0, yaw: 0 };
+    let pose = start;
+    for (const keys of [{ f: 1, turn: 0 }, { f: -1, turn: 1 }, { f: 0, turn: -1 }]) {
+      const r = stepDrive({ pose, target: null, keys }, person, w, 100);
+      expect(r.pose).toEqual(start);
+      expect(r.hit?.kind).toBe('leaf');
+    }
+    pose = stepDrive({ pose, target: { x: 0, z: 2000, yaw: 0 }, keys: { f: 0, turn: 0 } }, person, w, 100).pose;
+    expect(pose).toEqual(start);
+    // the world changed (the leaf went away): it drives again
+    pose = stepDrive({ pose, target: null, keys: { f: 1, turn: 0 } }, person, driveWorld(synth([]), [], []), 100).pose;
+    expect(pose.z).toBeCloseTo(150, 5);
   });
 });
 
-describe('overlap never grows (anti-goal #1)', () => {
-  it('overlapArea measures body ∩ solids and the part outside the outline', () => {
-    const w: DriveWorld = { solids: [{ name: 'wall', kind: 'wall', polys: [rect(0, -1000, 100, 1000)], lo: -1e9, hi: 1e9 }], outline: rect(-1000, -1000, 250, 1000) };
-    const p = { x: 0, z: 0, yaw: 0 }; // body x -300..300, z -225..225
-    const o = overlapping(person, p, w);
-    expect(o.solids.map((x) => x.name)).toEqual(['wall']);
-    expect(o.outside).toBe(true);
-    const a = overlapArea(person, p, w, o);
-    expect(a.fixed).toBeCloseTo(100 * 450 + 50 * 450, 3);
-    expect(a.leaf).toBe(0);
-  });
-
-  /** Random driving from an overlapping start: no new solid, and the fixed overlap never grows. */
+describe('an overlapping car never moves (anti-goal #1)', () => {
+  /** Random driving (100 ms frames, targets and keys) from an overlapping start: the car never moves. */
   function fuzz(w: DriveWorld, start: Pose, body: Body, n = 600) {
-    const o0 = overlapping(body, start, w);
-    expect(o0.solids.length).toBeGreaterThan(0);
+    expect(overlapping(body, start, w).solids.length).toBeGreaterThan(0);
     let pose = start;
-    let area = overlapArea(body, pose, w, o0).fixed;
     let seed = 11;
     const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
     for (let i = 0; i < n; i++) {
       const target = rnd() < 0.5 ? { x: rnd() * 6000 - 3000, z: rnd() * 6000 - 3000, yaw: 0 } : null;
       const keys = { f: Math.floor(rnd() * 3) - 1, turn: Math.floor(rnd() * 3) - 1 };
       pose = stepDrive({ pose, target, keys }, body, w, 100).pose;
-      const o = overlapping(body, pose, w);
-      for (const s of o.solids) expect(o0.solids).toContain(s);
-      if (o.outside) expect(o0.outside).toBe(true);
-      const a = overlapArea(body, pose, w, o0).fixed;
-      expect(a).toBeLessThanOrEqual(area + 1e-6);
-      area = a;
+      expect(pose).toEqual(start);
     }
     return pose;
   }
@@ -205,6 +189,7 @@ describe('overlap never grows (anti-goal #1)', () => {
       // never deeper through the thin solid
       expect(Math.max(...bodyPoly(longBody, pose).map((v) => v.z))).toBeLessThanOrEqual(frontMax0 + 1e-6);
       for (const s of overlapping(longBody, pose, w).solids) expect(o0.solids).toContain(s);
+      expect(pose).toEqual(start);
     }
     // keys too: forward, with a little turn
     for (let k = 0; k < 200; k++) {
@@ -222,35 +207,48 @@ describe('overlap never grows (anti-goal #1)', () => {
   it('probe: a door leaf poked through cannot be crossed either', () => {
     probe({ name: 'door', kind: 'leaf', polys: [rect(-30000, 0, 30000, 40)], lo: 0, hi: 2100 }, false);
   });
-  it('a body straddling a leaf can only leave towards the side its centre is on', () => {
+  it('a body straddling a leaf stays put whichever way it is driven', () => {
     const leaf: Solid = { name: 'door', kind: 'leaf', polys: [rect(-2000, -20, 2000, 20)], lo: 0, hi: 2100 };
-    const w: DriveWorld = { solids: [leaf], outline: null };
-    // centre 50 mm on the -z side: it may not drive through to +z
-    let pose: Pose = { x: 0, z: -50, yaw: 0 };
-    for (let i = 0; i < 100; i++) pose = stepDrive({ pose, target: { x: 0, z: 3000, yaw: 0 }, keys: { f: 0, turn: 0 } }, person, w, 16).pose;
-    expect(pose.z).toBeLessThan(0);
-    // backing away is fine
-    for (let i = 0; i < 30; i++) pose = stepDrive({ pose, target: null, keys: { f: -1, turn: 0 } }, person, w, 16).pose;
-    expect(collides(person, pose, w)).toBeNull();
-    expect(pose.z).toBeLessThanOrEqual(-245);
+    fuzz({ solids: [leaf], outline: null }, { x: 0, z: -50, yaw: 0 }, person);
   });
 
-  it('freePose does not pop the car across a wall it straddles', () => {
-    // body z -165..285 covers the whole 115 mm wall: it may only leave on the side its centre
-    // is on (the wall's mid line is z = 57.5), whichever side is nearer
-    const w = driveWorld(synth([rect(-3000, 0, 3000, 115)]), [], []);
-    expect(freePose(person, { x: 0, z: 60, yaw: 0 }, w)!.z).toBeGreaterThanOrEqual(340);
-    expect(freePose(person, { x: 0, z: 55, yaw: 0 }, w)!.z).toBeLessThanOrEqual(-225);
-    // walled in behind on that side too: nothing reachable
-    const boxed = driveWorld(synth([rect(-3000, 0, 3000, 115), rect(-3000, 400, 3000, 515)]), [], []);
-    expect(freePose(person, { x: 0, z: 60, yaw: 0 }, boxed)).toBeNull();
-    // but a body just clipping the wall's face backs out on its own side
-    const p = freePose(person, { x: 0, z: -200, yaw: 0 }, w)!;
-    expect(p.z).toBeLessThanOrEqual(-225);
+  /** The round-2 review's doorway: a closed leaf between two jambs, a long body poking through. */
+  it('review doorway: W with A/D, or the mouse, never gets a body through a closed door', () => {
+    const solids: Solid[] = [
+      { name: 'door', kind: 'leaf', polys: [rect(-450, 0, 450, 40)], lo: 0, hi: 2100 },
+      { name: 'wall', kind: 'wall', polys: [rect(-5000, 0, -450, 115)], lo: -1e9, hi: 1e9 },
+      { name: 'wall', kind: 'wall', polys: [rect(450, 0, 5000, 115)], lo: -1e9, hi: 1e9 },
+    ];
+    const w: DriveWorld = { solids, outline: null };
+    for (const body of [
+      { key: 'custom' as const, w: 100, d: 2000, h: 1000, label: 'Long' },
+      { key: 'custom' as const, w: 300, d: 1800, h: 1000, label: 'Long' },
+    ]) {
+      const start: Pose = { x: 300, z: -200, yaw: 0 };
+      expect(collides(body, start, w)).not.toBeNull();
+      let pose = start;
+      for (let i = 0; i < 300; i++) {
+        pose = stepDrive({ pose, target: null, keys: { f: 1, turn: i % 4 === 0 ? 1 : i % 4 === 2 ? -1 : 0 } }, body, w, 16).pose;
+        expect(pose).toEqual(start);
+      }
+      for (let i = 0; i < 300; i++) {
+        pose = stepDrive({ pose, target: { x: 300 + i, z: 3000, yaw: 0 }, keys: { f: 0, turn: 0 } }, body, w, 16).pose;
+        expect(pose).toEqual(start);
+      }
+    }
+    // a person centred on a wall stub stays there too
+    const stub: DriveWorld = { solids: [{ name: 'wall', kind: 'wall', polys: [rect(-30000, 0, 1000, 115)], lo: -1e9, hi: 1e9 }], outline: null };
+    fuzz(stub, { x: 0, z: 57, yaw: 0 }, person);
   });
 
-  it('place() into a spot that does not fit says so, and records no narrowest while overlapping', () => {
+  it('place() into a spot that does not fit keeps the pose (no ring search), says so, and records no narrowest', () => {
     const s = setup();
+    const h = doorHinge(UNIT8, 'door-main')!;
+    // centred on the main door's wall, away from the opening: it stays exactly there
+    const onWall = { x: h.hinge.x - h.closed.x * 1200 - h.open.x * 50, z: h.hinge.z - h.closed.z * 1200 - h.open.z * 50, yaw: 0 };
+    s.drive.place(onWall);
+    expect(s.drive.pose()).toEqual(onWall);
+    expect(s.drive.blocked()).not.toBeNull();
     // a body wider than any room: no reachable free pose near the start
     s.drive.setBody({ key: 'custom', w: 9000, d: 9000, h: 1000, label: 'Huge' });
     expect(s.drive.blocked()).not.toBeNull();
@@ -353,19 +351,20 @@ function setup() {
   const win = new EventTarget();
   const hud = { textContent: '', hidden: true } as unknown as HTMLElement;
   let enabledPointer = true;
+  const doors = createDoorState(UNIT8);
   const pointer = { setEnabled: (on: boolean) => (enabledPointer = on), selected: () => 'A', select() {}, onSelect: () => () => {} } as unknown as Pointer;
   const drive = createDrive({
     viewer: stub.viewer,
     store,
     world: buildFitWorld(UNIT8),
     pointer,
-    doors: createDoorState(UNIT8),
+    doors,
     fronts: createFrontState(),
     hud,
     win,
   });
   const key = (type: string, code: string) => win.dispatchEvent(Object.assign(new Event(type), { code, key: code }));
-  return { ...stub, store, drive, win, hud, key, pointerOn: () => enabledPointer };
+  return { ...stub, store, drive, doors, win, hud, key, pointerOn: () => enabledPointer };
 }
 
 describe('createDrive', () => {
@@ -434,6 +433,30 @@ describe('createDrive', () => {
     expect(s.viewer.holds()).toBe(0);
     s.drive.dispose();
     expect(s.viewer.holds()).toBe(0);
+  });
+
+  it('a door closed while the car stands in its swing stops at the car (P10a)', () => {
+    const s = setup();
+    const h = doorHinge(UNIT8, 'door-master')!;
+    s.doors.toggle('door-master', []);
+    for (let i = 0; i < 40; i++) s.doors.tick(16);
+    expect(s.doors.angle('door-master')).toBe(90);
+    s.drive.setBody({ key: 'vacuum', ...BODY_PRESETS.vacuum, label: 'Robot vacuum' });
+    const dir = { x: (h.closed.x + h.open.x) / Math.SQRT2, z: (h.closed.z + h.open.z) / Math.SQRT2 };
+    // facing out of the wedge between the wall and the leaf (forward is (-sin yaw, cos yaw))
+    const yaw = (Math.atan2(-dir.x, dir.z) * 180) / Math.PI;
+    s.drive.place({ x: h.hinge.x + dir.x * h.width * 0.6, z: h.hinge.z + dir.z * h.width * 0.6, yaw });
+    s.drive.enable(true);
+    expect(s.drive.blocked()).toBeNull();
+    s.doors.toggle('door-master', []);
+    for (let i = 0; i < 40; i++) s.doors.tick(100);
+    expect(s.doors.angle('door-master')).toBeGreaterThan(0);
+    expect(s.drive.blocked()).toBeNull();
+    // and the car is not stuck: it drives on out of the wedge
+    const before = s.drive.pose();
+    s.key('keydown', 'KeyW');
+    s.frame(100);
+    expect(s.drive.pose()).not.toEqual(before);
   });
 
   it('records the narrowest gap only while moving, and resetRun clears it', () => {
