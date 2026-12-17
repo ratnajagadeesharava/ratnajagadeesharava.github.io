@@ -1,0 +1,362 @@
+/**
+ * The flat's static shell, generated once from the plan: paintable walls (one
+ * merged mesh with a per-face colour range), window glass, one floor per room,
+ * the ceiling, fixed obstacles, slabs and the neighbouring context massing.
+ *
+ * World units are metres: world x = plan x, world z = plan z, y up.
+ * Setters only change GPU data; the caller asks the viewer for a new frame.
+ */
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DoubleSide,
+  ExtrudeGeometry,
+  Group,
+  Mesh,
+  MeshStandardNodeMaterial,
+  Shape,
+  ShapeGeometry,
+  Vector2,
+} from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { flatOutline, pointInPolygon, wallFaces } from '../plan/derive';
+import type { FloorFinish, Plan, RoomId, Vec2, Wall } from '../plan/types';
+import { DEFAULT_WALL, FLOOR_TINT } from '../layout/defaults';
+import type { Layout } from '../layout/types';
+import { floorFinishOf, floorMaterial, setFloorTint } from './floors';
+import type { Bounds } from './lights';
+
+export interface Shell {
+  walls: Mesh;
+  faceOfTriangle(tri: number): string | null;
+  setWallColor(faceId: string, hex: string): void;
+  setCeiling(hex: string, visible: boolean): void;
+  setFloor(room: RoomId, finish: FloorFinish, tint: string): void;
+  roomAt(p: Vec2): RoomId | null;
+  /** Everything above, in one group to add to the scene. */
+  root: Group;
+}
+
+const M = 1 / 1000;
+/** Wall tops, seen in plan from above: a dark architectural poché. */
+const CAP = '#3b3b48';
+const THRESHOLD = '#d9d4cc';
+const OBSTACLE = '#d2d2d2';
+const SLAB = '#b9b6ae';
+const PLINTH = '#55555f';
+const CONTEXT = '#888888';
+const GLASS = '#bcd6e4';
+/** Showers are a floor tray, not a block. */
+const TRAY_H = 20;
+const SLAB_T = 150;
+
+type V3 = [number, number, number];
+
+/** Plan mm (along / across a wall, height) to world metres. */
+function wallFrame(w: Wall) {
+  const dx = w.b.x - w.a.x;
+  const dz = w.b.z - w.a.z;
+  const len = Math.hypot(dx, dz);
+  const u = { x: dx / len, z: dz / len };
+  const left = { x: u.z, z: -u.x };
+  const at = (along: number, across: number, y: number): V3 => [
+    (w.a.x + u.x * along + left.x * across) * M,
+    y * M,
+    (w.a.z + u.z * along + left.z * across) * M,
+  ];
+  return { len, u, left, at };
+}
+
+/** Accumulates triangles with normals and colours; each triangle is wound to face its normal. */
+class TriBuilder {
+  pos: number[] = [];
+  nrm: number[] = [];
+  col: number[] = [];
+  /** Face index per triangle (-1 = not paintable). */
+  tri: number[] = [];
+  private c = new Color();
+
+  get vertexCount() {
+    return this.pos.length / 3;
+  }
+
+  triangle(a: V3, b: V3, c: V3, n: V3, hex: string, face: number) {
+    // cross((b - a), (c - a)) · n < 0 → flip
+    const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const cx = e1[1]! * e2[2]! - e1[2]! * e2[1]!;
+    const cy = e1[2]! * e2[0]! - e1[0]! * e2[2]!;
+    const cz = e1[0]! * e2[1]! - e1[1]! * e2[0]!;
+    const verts = cx * n[0] + cy * n[1] + cz * n[2] < 0 ? [a, c, b] : [a, b, c];
+    this.c.set(hex);
+    for (const v of verts) {
+      this.pos.push(v[0], v[1], v[2]);
+      this.nrm.push(n[0], n[1], n[2]);
+      this.col.push(this.c.r, this.c.g, this.c.b);
+    }
+    this.tri.push(face);
+  }
+
+  quad(a: V3, b: V3, c: V3, d: V3, n: V3, hex: string, face = -1) {
+    this.triangle(a, b, c, n, hex, face);
+    this.triangle(a, c, d, n, hex, face);
+  }
+
+  geometry(): BufferGeometry {
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(new Float32Array(this.pos), 3));
+    g.setAttribute('normal', new BufferAttribute(new Float32Array(this.nrm), 3));
+    g.setAttribute('color', new BufferAttribute(new Float32Array(this.col), 3));
+    g.computeBoundingSphere();
+    return g;
+  }
+}
+
+/** A flat polygon in the plan, extruded from y0 to y1 (mm), as a world-space geometry. */
+function prism(poly: Vec2[], y0: number, y1: number): BufferGeometry {
+  const shape = new Shape(poly.map((p) => new Vector2(p.x * M, -p.z * M)));
+  const g = new ExtrudeGeometry(shape, { depth: (y1 - y0) * M, bevelEnabled: false });
+  // shape (x, -z) with depth along +Z → world (x, y, z) with depth along +y
+  g.rotateX(-Math.PI / 2);
+  g.translate(0, y0 * M, 0);
+  return g;
+}
+
+/** A flat polygon at height y (mm) facing up, or down. */
+function flatPoly(poly: Vec2[], y: number, down = false): BufferGeometry {
+  const shape = new Shape(poly.map((p) => new Vector2(p.x * M, -p.z * M)));
+  const g = new ShapeGeometry(shape);
+  // shape (x, -z) in the XY plane → world (x, 0, z), facing +y
+  g.rotateX(-Math.PI / 2);
+  g.translate(0, y * M, 0);
+  if (down) {
+    const idx = g.getIndex()!;
+    for (let i = 0; i < idx.count; i += 3) {
+      const a = idx.getX(i + 1);
+      idx.setX(i + 1, idx.getX(i + 2));
+      idx.setX(i + 2, a);
+    }
+    const n = g.getAttribute('normal');
+    for (let i = 0; i < n.count; i++) n.setY(i, -n.getY(i));
+  }
+  return g;
+}
+
+export function planBounds(plan: Plan): Bounds {
+  const pts = flatOutline(plan);
+  const xs = pts.map((p) => p.x * M);
+  const zs = pts.map((p) => p.z * M);
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+}
+
+function buildWalls(plan: Plan, layout: Layout) {
+  const b = new TriBuilder();
+  const glass = new TriBuilder();
+  const faces = wallFaces(plan);
+  const faceIds = faces.map((f) => f.id);
+  const ranges = new Map<string, { start: number; count: number }>();
+
+  for (const w of plan.walls) {
+    const f = wallFrame(w);
+    const h = w.thickness / 2;
+    const H = w.height;
+    const ops = plan.openings
+      .filter((o) => o.wallId === w.id)
+      .map((o) => ({
+        kind: o.kind,
+        s0: Math.max(0, o.offset - o.width / 2),
+        s1: Math.min(f.len, o.offset + o.width / 2),
+        y0: Math.max(0, o.sill),
+        y1: Math.min(H, o.sill + o.height),
+      }))
+      .sort((p, q) => p.s0 - q.s0);
+
+    // ---- the two paintable faces: outline with door notches, window holes
+    const outline: Vector2[] = [new Vector2(0, 0)];
+    for (const o of ops) {
+      if (o.y0 > 0) continue;
+      outline.push(new Vector2(o.s0, 0), new Vector2(o.s0, o.y1), new Vector2(o.s1, o.y1), new Vector2(o.s1, 0));
+    }
+    outline.push(new Vector2(f.len, 0), new Vector2(f.len, H), new Vector2(0, H));
+    const shape = new Shape(outline);
+    for (const o of ops) {
+      if (o.y0 <= 0) continue;
+      shape.holes.push(new Shape([new Vector2(o.s0, o.y0), new Vector2(o.s1, o.y0), new Vector2(o.s1, o.y1), new Vector2(o.s0, o.y1)]));
+    }
+    const sg = new ShapeGeometry(shape);
+    const sp = sg.getAttribute('position');
+    const si = sg.getIndex();
+    for (const side of ['L', 'R'] as const) {
+      const id = `${w.id}:${side}`;
+      const face = faceIds.indexOf(id);
+      const sign = side === 'L' ? 1 : -1;
+      const n: V3 = [f.left.x * sign, 0, f.left.z * sign];
+      const hex = layout.wallColors[id] ?? DEFAULT_WALL;
+      const start = b.vertexCount;
+      const vert = (k: number) => f.at(sp.getX(k), sign * h, sp.getY(k));
+      const count = si ? si.count : sp.count;
+      for (let t = 0; t < count; t += 3) {
+        const k0 = si ? si.getX(t) : t;
+        const k1 = si ? si.getX(t + 1) : t + 1;
+        const k2 = si ? si.getX(t + 2) : t + 2;
+        b.triangle(vert(k0), vert(k1), vert(k2), n, hex, face);
+      }
+      ranges.set(id, { start, count: b.vertexCount - start });
+    }
+    sg.dispose();
+
+    // ---- reveals, thresholds and glass in each opening
+    const nu: V3 = [f.u.x, 0, f.u.z];
+    const nuNeg: V3 = [-f.u.x, 0, -f.u.z];
+    for (const o of ops) {
+      b.quad(f.at(o.s0, -h, o.y0), f.at(o.s0, h, o.y0), f.at(o.s0, h, o.y1), f.at(o.s0, -h, o.y1), nu, DEFAULT_WALL);
+      b.quad(f.at(o.s1, -h, o.y0), f.at(o.s1, h, o.y0), f.at(o.s1, h, o.y1), f.at(o.s1, -h, o.y1), nuNeg, DEFAULT_WALL);
+      if (o.y1 < H) b.quad(f.at(o.s0, -h, o.y1), f.at(o.s1, -h, o.y1), f.at(o.s1, h, o.y1), f.at(o.s0, h, o.y1), [0, -1, 0], DEFAULT_WALL);
+      if (o.y0 > 0) b.quad(f.at(o.s0, -h, o.y0), f.at(o.s1, -h, o.y0), f.at(o.s1, h, o.y0), f.at(o.s0, h, o.y0), [0, 1, 0], DEFAULT_WALL);
+      else b.quad(f.at(o.s0, -h, 1), f.at(o.s1, -h, 1), f.at(o.s1, h, 1), f.at(o.s0, h, 1), [0, 1, 0], THRESHOLD);
+      if (o.kind === 'window' || o.kind === 'ventilator') {
+        glass.quad(f.at(o.s0, 0, o.y0), f.at(o.s1, 0, o.y0), f.at(o.s1, 0, o.y1), f.at(o.s0, 0, o.y1), [f.left.x, 0, f.left.z], GLASS);
+      }
+    }
+
+    // ---- end caps and the top cap
+    b.quad(f.at(0, -h, 0), f.at(0, h, 0), f.at(0, h, H), f.at(0, -h, H), nuNeg, DEFAULT_WALL);
+    b.quad(f.at(f.len, -h, 0), f.at(f.len, h, 0), f.at(f.len, h, H), f.at(f.len, -h, H), nu, DEFAULT_WALL);
+    b.quad(f.at(0, -h, H), f.at(f.len, -h, H), f.at(f.len, h, H), f.at(0, h, H), [0, 1, 0], CAP);
+  }
+
+  const walls = new Mesh(b.geometry(), new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 }));
+  walls.name = 'walls';
+  walls.castShadow = true;
+  walls.receiveShadow = true;
+
+  const glassMesh = new Mesh(
+    glass.geometry(),
+    new MeshStandardNodeMaterial({
+      color: GLASS,
+      roughness: 0.05,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.22,
+      side: DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  glassMesh.name = 'glass';
+  glassMesh.renderOrder = 2;
+
+  return { walls, glassMesh, ranges, faceIds, triFace: Int32Array.from(b.tri) };
+}
+
+export function buildShell(plan: Plan, layout: Layout): Shell {
+  const root = new Group();
+  root.name = 'shell';
+
+  // ---- walls
+  const { walls, glassMesh, ranges, faceIds, triFace } = buildWalls(plan, layout);
+  root.add(walls, glassMesh);
+  const colorAttr = walls.geometry.getAttribute('color') as BufferAttribute;
+  const tmp = new Color();
+
+  // ---- floors, one mesh per room
+  const floors = new Map<RoomId, Mesh<BufferGeometry, MeshStandardNodeMaterial>>();
+  for (const r of plan.rooms) {
+    const f = layout.floors[r.id] ?? { finish: r.floor, tint: FLOOR_TINT[r.floor] };
+    const m = new Mesh(flatPoly(r.poly, 0), floorMaterial(f.finish, f.tint));
+    m.name = `floor:${r.id}`;
+    m.receiveShadow = true;
+    floors.set(r.id, m);
+    root.add(m);
+  }
+
+  // ---- ceiling (shown only in Walk)
+  const outline = flatOutline(plan);
+  const ceilingMat = new MeshStandardNodeMaterial({ color: layout.ceilingColor, roughness: 0.95, metalness: 0 });
+  const ceiling = new Mesh(flatPoly(outline, plan.ceiling, true), ceilingMat);
+  ceiling.name = 'ceiling';
+  ceiling.visible = false;
+  root.add(ceiling);
+
+  // ---- fixed obstacles
+  if (plan.obstacles.length) {
+    const g = mergeGeometries(plan.obstacles.map((o) => prism(o.poly, 0, Math.max(o.height, TRAY_H))));
+    if (g) {
+      const m = new Mesh(g, new MeshStandardNodeMaterial({ color: OBSTACLE, roughness: 0.6, metalness: 0 }));
+      m.name = 'obstacles';
+      m.castShadow = true;
+      m.receiveShadow = true;
+      root.add(m);
+    }
+  }
+
+  // ---- slabs, plus a plinth under the whole flat so it reads as a cut-away floor
+  {
+    const slabGeo = mergeGeometries(plan.slabs.map((s) => prism(s.poly, -SLAB_T, -1)));
+    const plinthGeo = prism(outline, -SLAB_T - 2, -2);
+    if (slabGeo) {
+      const m = new Mesh(slabGeo, new MeshStandardNodeMaterial({ color: SLAB, roughness: 0.9, metalness: 0 }));
+      m.name = 'slabs';
+      m.receiveShadow = true;
+      root.add(m);
+    }
+    const plinth = new Mesh(plinthGeo, new MeshStandardNodeMaterial({ color: PLINTH, roughness: 0.95, metalness: 0 }));
+    plinth.name = 'plinth';
+    root.add(plinth);
+  }
+
+  // ---- neighbouring massing, for orientation only
+  if (plan.context.length) {
+    const g = mergeGeometries(plan.context.map((poly) => prism(poly, 0, plan.ceiling)));
+    if (g) {
+      const m = new Mesh(
+        g,
+        new MeshStandardNodeMaterial({ color: CONTEXT, transparent: true, opacity: 0.4, depthWrite: false, roughness: 1, metalness: 0 }),
+      );
+      m.name = 'context';
+      m.renderOrder = 1;
+      root.add(m);
+    }
+  }
+
+  return {
+    walls,
+    root,
+    faceOfTriangle(tri) {
+      const f = triFace[tri];
+      return f === undefined || f < 0 ? null : (faceIds[f] ?? null);
+    },
+    setWallColor(faceId, hex) {
+      const r = ranges.get(faceId);
+      if (!r) return;
+      tmp.set(hex);
+      const arr = colorAttr.array as Float32Array;
+      for (let v = r.start; v < r.start + r.count; v++) {
+        arr[v * 3] = tmp.r;
+        arr[v * 3 + 1] = tmp.g;
+        arr[v * 3 + 2] = tmp.b;
+      }
+      colorAttr.clearUpdateRanges();
+      colorAttr.addUpdateRange(r.start * 3, r.count * 3);
+      colorAttr.needsUpdate = true;
+    },
+    setCeiling(hex, visible) {
+      ceilingMat.color.set(hex);
+      ceiling.visible = visible;
+    },
+    setFloor(room, finish, tint) {
+      const m = floors.get(room);
+      if (!m) return;
+      if (floorFinishOf(m.material) === finish) {
+        setFloorTint(m.material, tint);
+        return;
+      }
+      const old = m.material;
+      m.material = floorMaterial(finish, tint);
+      old.dispose();
+    },
+    roomAt(p) {
+      return plan.rooms.find((r) => pointInPolygon(p, r.poly))?.id ?? null;
+    },
+  };
+}

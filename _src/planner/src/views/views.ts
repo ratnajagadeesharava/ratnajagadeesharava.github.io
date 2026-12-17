@@ -1,0 +1,85 @@
+import { OrthographicCamera, PerspectiveCamera, type Camera } from 'three/webgpu';
+import { MapControls } from 'three/addons/controls/MapControls.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { Bounds } from '../render/lights';
+
+export type View = 'top' | 'orbit' | 'walk';
+
+export interface ViewRig {
+  camera: Camera;
+  controls: OrbitControls;
+  resize(w: number, h: number): void;
+}
+
+/** Extra room around the flat when framing it. */
+const MARGIN = 1.22;
+const TOP_HEIGHT = 40;
+
+const centre = (b: Bounds) => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 });
+
+/** Straight down, orthographic, with MapControls (pan and zoom, no rotation). Plan z points down the screen. */
+export function createTop(dom: HTMLElement, b: Bounds): ViewRig {
+  const c = centre(b);
+  const cam = new OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+  cam.up.set(0, 0, -1);
+  cam.position.set(c.x, TOP_HEIGHT, c.z);
+  cam.lookAt(c.x, 0, c.z);
+  const controls = new MapControls(cam, dom);
+  controls.enableRotate = false;
+  // with up = -z, panning must follow the screen, not the "ground" plane
+  controls.screenSpacePanning = true;
+  controls.zoomToCursor = true;
+  controls.minZoom = 0.6;
+  controls.maxZoom = 12;
+  controls.target.set(c.x, 0, c.z);
+  controls.enabled = false;
+  controls.update();
+  const fw = (b.maxX - b.minX) * MARGIN;
+  const fh = (b.maxZ - b.minZ) * MARGIN;
+  return {
+    camera: cam,
+    controls,
+    resize(w, h) {
+      const aspect = w / Math.max(1, h);
+      const halfH = Math.max(fh / 2, fw / 2 / aspect);
+      cam.left = -halfH * aspect;
+      cam.right = halfH * aspect;
+      cam.top = halfH;
+      cam.bottom = -halfH;
+      cam.updateProjectionMatrix();
+    },
+  };
+}
+
+/** Perspective orbit around the flat's centre, damped, never below 85° from vertical. */
+export function createOrbit(dom: HTMLElement, b: Bounds): ViewRig {
+  const c = centre(b);
+  const cam = new PerspectiveCamera(50, 1, 0.05, 200);
+  const diag = Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ);
+  const dist = diag * 1.15;
+  const polar = (52 * Math.PI) / 180;
+  const azim = (35 * Math.PI) / 180;
+  cam.position.set(
+    c.x + Math.sin(polar) * Math.sin(azim) * dist,
+    Math.cos(polar) * dist,
+    c.z + Math.sin(polar) * Math.cos(azim) * dist,
+  );
+  const controls = new OrbitControls(cam, dom);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.1;
+  controls.maxPolarAngle = (85 * Math.PI) / 180;
+  controls.minDistance = 1.5;
+  controls.maxDistance = diag * 3;
+  controls.zoomToCursor = true;
+  controls.target.set(c.x, 0, c.z);
+  controls.enabled = false;
+  controls.update();
+  return {
+    camera: cam,
+    controls,
+    resize(w, h) {
+      cam.aspect = w / Math.max(1, h);
+      cam.updateProjectionMatrix();
+    },
+  };
+}

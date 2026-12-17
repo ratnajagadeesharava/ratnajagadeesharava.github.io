@@ -1,0 +1,168 @@
+import {
+  Color,
+  NeutralToneMapping,
+  type OrthographicCamera,
+  PCFShadowMap,
+  type PerspectiveCamera,
+  Quaternion,
+  Scene,
+  Vector3,
+  WebGPURenderer,
+  type Camera,
+} from 'three/webgpu';
+import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { Plan } from '../plan/types';
+import { UNIT8 } from '../plan/unit8';
+import { createOrbit, createTop, type View, type ViewRig } from '../views/views';
+import { createLights } from './lights';
+import { planBounds } from './shell';
+import { DPR_CAP, pickTier, type Tier } from './tier';
+
+export { pickTier, type Tier } from './tier';
+export type { View } from '../views/views';
+
+export interface Viewer {
+  renderer: WebGPURenderer;
+  scene: Scene;
+  tier: Tier;
+  isWebGPU: boolean;
+  /** Marks the frame dirty; the loop draws it on the next animation frame. */
+  requestRender(): void;
+  setView(v: View): Promise<void>;
+  camera(): Camera;
+  dom: HTMLCanvasElement;
+  /** The current view. */
+  view(): View;
+  /** The active view's controls (disable them while dragging a piece). */
+  controls(): OrbitControls;
+  /** Frames drawn since start (render-on-demand check). */
+  frames(): number;
+}
+
+/** Camera movement below these (metres, radians) is not worth a frame. */
+const POS_EPS = 0.001;
+const ROT_EPS = 2e-4;
+
+function isMobile(): boolean {
+  const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData;
+  if (uaData && typeof uaData.mobile === 'boolean') return uaData.mobile;
+  return /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent);
+}
+
+function hasWebGL2(): boolean {
+  try {
+    return !!document.createElement('canvas').getContext('webgl2');
+  } catch {
+    return false;
+  }
+}
+
+function themeBackground(): Color {
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  return new Color(bg || '#08080f');
+}
+
+/** Creates the renderer, scene, lights and views. Null when the browser has neither WebGPU nor WebGL2. */
+export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8): Promise<Viewer | null> {
+  const forceWebGL = new URLSearchParams(location.search).has('webgl');
+  if (!('gpu' in navigator) && !hasWebGL2()) return null;
+
+  let renderer: WebGPURenderer;
+  try {
+    renderer = new WebGPURenderer({ canvas, antialias: true, forceWebGL });
+    await renderer.init();
+  } catch (err) {
+    console.warn('planner: no 3D backend', err);
+    return null;
+  }
+
+  const isWebGPU = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true;
+  const tier = pickTier({
+    webgpu: isWebGPU,
+    dpr: devicePixelRatio,
+    cores: navigator.hardwareConcurrency || 4,
+    mobile: isMobile(),
+  });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, DPR_CAP[tier]));
+  renderer.toneMapping = NeutralToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFShadowMap;
+
+  const scene = new Scene();
+  scene.background = themeBackground();
+
+  let dirty = true;
+  let frames = 0;
+  const requestRender = () => {
+    dirty = true;
+  };
+
+  const bounds = planBounds(plan);
+  createLights(scene, tier, bounds, requestRender);
+
+  const rigs: Record<'top' | 'orbit', ViewRig> = { top: createTop(canvas, bounds), orbit: createOrbit(canvas, bounds) };
+  let view: 'top' | 'orbit' = 'orbit';
+  let active = rigs.orbit;
+  active.controls.enabled = true;
+
+  const resize = () => {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    for (const r of Object.values(rigs)) r.resize(w, h);
+    requestRender();
+  };
+  resize();
+  new ResizeObserver(resize).observe(canvas);
+
+  // the site's theme toggle flips data-theme on <html>
+  new MutationObserver(() => {
+    scene.background = themeBackground();
+    requestRender();
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  // Render on demand: draw only when something is marked dirty or the camera has moved
+  // (user input or damping). The damped tail stops once the camera moves less than
+  // POS_EPS / ROT_EPS from the last drawn pose, so a frame is never more than that stale.
+  const lastPos = new Vector3(Infinity, 0, 0);
+  const lastQuat = new Quaternion();
+  let lastZoom = NaN;
+  renderer.setAnimationLoop(() => {
+    const cam = active.camera as PerspectiveCamera | OrthographicCamera;
+    active.controls.update();
+    const moved =
+      cam.position.distanceToSquared(lastPos) > POS_EPS * POS_EPS ||
+      cam.quaternion.angleTo(lastQuat) > ROT_EPS ||
+      cam.zoom !== lastZoom;
+    if (!dirty && !moved) return;
+    dirty = false;
+    lastPos.copy(cam.position);
+    lastQuat.copy(cam.quaternion);
+    lastZoom = cam.zoom;
+    renderer.render(scene, cam);
+    frames++;
+  });
+
+  return {
+    renderer,
+    scene,
+    tier,
+    isWebGPU,
+    dom: canvas,
+    requestRender,
+    async setView(v) {
+      // Walk mode arrives later; until then it is a no-op.
+      if (v === 'walk' || v === view) return;
+      active.controls.enabled = false;
+      view = v;
+      active = rigs[v];
+      active.controls.enabled = true;
+      requestRender();
+    },
+    camera: () => active.camera,
+    view: () => view,
+    controls: () => active.controls,
+    frames: () => frames,
+  };
+}
