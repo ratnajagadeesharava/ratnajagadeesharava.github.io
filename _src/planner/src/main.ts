@@ -2,12 +2,15 @@ import './styles.css';
 import { defaultLayout } from './layout/defaults';
 import { createStore } from './layout/store';
 import { UNIT8 } from './plan/unit8';
-import { createViewer, type View, type Viewer } from './render/renderer';
+import { createViewer } from './render/renderer';
 import { setSun } from './render/lights';
-import { buildShell, type Shell } from './render/shell';
+import { buildShell } from './render/shell';
 import { createFurniture } from './render/furniture';
 import { createOverlays } from './render/overlays';
 import { attachPointer } from './interact/pointer';
+import { createMeasure } from './interact/measure';
+import { attachWallPicker } from './ui/paint';
+import { mountPanel } from './ui/panel';
 import { buildFitWorld } from './fit/fit';
 import type { Piece } from './layout/types';
 
@@ -18,39 +21,6 @@ function showMessage(text: string): void {
   if (!el) return;
   el.textContent = text;
   el.hidden = false;
-}
-
-/** Minimal Top / Orbit / Walk switcher; the full panel replaces it later. */
-function mountViewSwitcher(root: HTMLElement, viewer: Viewer, shell: Shell, ceilingColor: () => string): void {
-  const views: { id: View; label: string; disabled?: boolean }[] = [
-    { id: 'top', label: 'Top' },
-    { id: 'orbit', label: 'Orbit' },
-    { id: 'walk', label: 'Walk', disabled: true },
-  ];
-  const buttons = views.map((v) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = v.label;
-    b.dataset.view = v.id;
-    if (v.disabled) {
-      b.disabled = true;
-      b.title = 'Coming soon';
-    }
-    b.addEventListener('click', async () => {
-      await viewer.setView(v.id);
-      sync();
-    });
-    root.append(b);
-    return b;
-  });
-  const sync = () => {
-    const cur = viewer.view();
-    for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.view === cur));
-    // the ceiling shows only when walking
-    shell.setCeiling(ceilingColor(), cur === 'walk');
-    viewer.requestRender();
-  };
-  sync();
 }
 
 async function main(): Promise<void> {
@@ -68,8 +38,10 @@ async function main(): Promise<void> {
 
   const world = buildFitWorld(UNIT8);
   const furniture = createFurniture(viewer);
-  const overlays = createOverlays(viewer, world, store.get, viewer.dom.parentElement ?? document.body);
-  viewer.scene.add(furniture.root, overlays.root);
+  const labelRoot = viewer.dom.parentElement ?? document.body;
+  const overlays = createOverlays(viewer, world, store.get, labelRoot);
+  const measure = createMeasure(viewer, UNIT8, store, labelRoot);
+  viewer.scene.add(furniture.root, overlays.root, measure.root);
   const pointer = attachPointer({ viewer, store, world, furniture, overlays });
   furniture.syncFurniture(store.get());
   store.subscribe((l) => {
@@ -80,12 +52,13 @@ async function main(): Promise<void> {
   });
   overlays.refreshAll();
 
-  const views = document.getElementById('views');
-  if (views) mountViewSwitcher(views, viewer, shell, () => store.get().ceilingColor);
+  const picker = attachWallPicker(viewer, shell, furniture, measure);
+  const panel = document.getElementById('panel');
+  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker });
   viewer.requestRender();
 
   if (import.meta.env.DEV) {
-    /** Temporary console helper until the panel's Add piece form exists. */
+    /** Console helper for quick experiments (the panel's Add piece form is the real way). */
     const addPiece = (partial: Partial<Piece> = {}): string => {
       const p: Piece = {
         id: crypto.randomUUID(),
@@ -114,6 +87,8 @@ async function main(): Promise<void> {
       furniture,
       overlays,
       pointer,
+      measure,
+      picker,
       addPiece,
       frames: () => viewer.frames(),
     };

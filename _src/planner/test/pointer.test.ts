@@ -168,3 +168,32 @@ describe('wall snap while dragging (R19: default off)', () => {
     expect(cur().z).toBe(CZ + 1100);
   });
 });
+
+describe('keys and tools', () => {
+  const key = (code: string) => win.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { code, key: code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }));
+
+  it('Delete removes an unlocked piece', () => {
+    ptr.select('sofa');
+    key('Delete');
+    expect(store.get().pieces).toHaveLength(0);
+  });
+
+  it('Delete and Backspace leave a locked piece alone', () => {
+    store.set({ ...store.get(), pieces: [{ ...sofa, locked: true }] });
+    ptr.select('sofa');
+    key('Delete');
+    key('Backspace');
+    expect(store.get().pieces).toHaveLength(1);
+  });
+
+  it('presses are ignored while disabled (another tool owns the canvas)', () => {
+    ptr.setEnabled(false);
+    dragBy(100, 0);
+    expect(ptr.dragging()).toBe(false);
+    expect(cur().x).toBe(CX);
+    ptr.setEnabled(true);
+    canvas.dispatchEvent(pointer('pointerup', 600, 500, { buttons: 0 }));
+    dragBy(100, 0);
+    expect(cur().x).toBe(CX + 1000);
+  });
+});

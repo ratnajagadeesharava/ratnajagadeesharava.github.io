@@ -29,6 +29,8 @@ export interface Pointer {
   onSelect(fn: (id: string | null) => void): () => void;
   /** Snap to the nearest wall face while dragging (default off; holding Alt inverts it for one drag move). */
   setSnap(on: boolean): void;
+  /** Off while another tool (the measuring tape) owns canvas presses. */
+  setEnabled(on: boolean): void;
   dragging(): boolean;
   dispose(): void;
 }
@@ -51,7 +53,7 @@ function isEditable(t: EventTarget | null): boolean {
   return t.isContentEditable || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
 }
 
-function newId(): string {
+export function newId(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
     : `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -71,6 +73,7 @@ export function attachPointer({ viewer, store, world, furniture, overlays, win =
 
   let selected: string | null = null;
   let snap = false;
+  let enabled = true;
 
   // press / drag state
   let press: {
@@ -148,7 +151,7 @@ export function attachPointer({ viewer, store, world, furniture, overlays, win =
   const onDown = (ev: PointerEvent) => {
     // the same pointer pressing again means its last pointerup was swallowed
     if (press && ev.pointerId === press.pointerId) abandon();
-    if (press || ev.button !== 0 || !ev.isPrimary) return;
+    if (!enabled || press || ev.button !== 0 || !ev.isPrimary) return;
     const id = furniture.pickPiece(ev);
     press = { id, pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, offset: null, moved: false };
     if (!id) return; // empty space: the controls orbit/pan as usual
@@ -248,6 +251,8 @@ export function attachPointer({ viewer, store, world, furniture, overlays, win =
 
     if (ev.code === 'Delete' || ev.code === 'Backspace') {
       ev.preventDefault();
+      // a locked piece stays put, and stays
+      if (p.locked) return;
       store.set({ ...store.get(), pieces: store.get().pieces.filter((q) => q.id !== p.id) });
       select(null);
       return;
@@ -295,6 +300,11 @@ export function attachPointer({ viewer, store, world, furniture, overlays, win =
     },
     setSnap(on) {
       snap = on;
+    },
+    setEnabled(on) {
+      if (on === enabled) return;
+      enabled = on;
+      if (!on) abandon();
     },
     dragging: () => dragging,
     dispose() {

@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import { UNIT8 } from '../src/plan/unit8';
+import { polygonArea, roomArea, wallFaces } from '../src/plan/derive';
+import { defaultLayout, DEFAULT_WALL } from '../src/layout/defaults';
+import type { Piece } from '../src/layout/types';
+import { footprintArea, formatArea, roomOfPiece, roomStats } from '../src/ui/rooms';
+import { facesInRoom, pushRecent, RECENT_MAX, shellChanges } from '../src/ui/paint';
+import { measureCorners, snapToCorner, SNAP_MM } from '../src/interact/measure';
+import { parseField } from '../src/ui/fields';
+import { roomCentre } from '../src/ui/addPiece';
+import { defaultArm } from '../src/ui/pieceForm';
+import { pointInPolygon } from '../src/plan/derive';
+import { formatLength } from '../src/units/length';
+
+const plan = UNIT8;
+const living = plan.rooms.find((r) => r.id === 'living')!;
+const xs = living.poly.map((p) => p.x);
+const zs = living.poly.map((p) => p.z);
+const centre = { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 };
+
+const livingObstacles = plan.obstacles.filter((o) => o.room === 'living').reduce((s, o) => s + Math.abs(polygonArea(o.poly)), 0);
+
+const piece = (o: Partial<Piece>): Piece => ({
+  id: 'p', name: 'Sofa', shape: 'box', w: 2134, d: 914, h: 838, color: '#888',
+  x: centre.x, z: centre.z, rot: 0, elevation: 0, locked: false, ...o,
+});
+
+describe('room stats', () => {
+  it('lists a piece in the room containing its centre and subtracts its footprint', () => {
+    const l = { ...defaultLayout(), pieces: [piece({})] };
+    const s = roomStats(plan, l).find((r) => r.id === 'living')!;
+    expect(s.pieces.map((p) => p.id)).toEqual(['p']);
+    expect(s.area).toBeCloseTo(roomArea(living));
+    expect(s.free).toBeCloseTo(roomArea(living) - livingObstacles - 2134 * 914);
+  });
+
+  it('rugs do not take floor space', () => {
+    const l = { ...defaultLayout(), pieces: [piece({ h: 8 })] };
+    const s = roomStats(plan, l).find((r) => r.id === 'living')!;
+    expect(s.pieces).toHaveLength(1);
+    expect(s.free).toBeCloseTo(roomArea(living) - livingObstacles);
+  });
+
+  it('a piece straddling two rooms counts once, in the room holding its centre', () => {
+    // centre just inside the living room's top edge, footprint crossing the wall above
+    const minZ = Math.min(...zs);
+    const p = piece({ z: minZ + 100, d: 600 });
+    const l = { ...defaultLayout(), pieces: [p] };
+    const stats = roomStats(plan, l);
+    expect(roomOfPiece(plan, p)).toBe('living');
+    expect(stats.filter((s) => s.pieces.length).map((s) => s.id)).toEqual(['living']);
+  });
+
+  it('obstacles come off the free area, which never goes negative', () => {
+    const kitchen = plan.obstacles.find((o) => o.room === 'kitchen');
+    const stats = roomStats(plan, defaultLayout());
+    if (kitchen) {
+      const s = stats.find((r) => r.id === 'kitchen')!;
+      expect(s.free).toBeLessThan(s.area);
+    }
+    const huge = piece({ w: 11000, d: 11000 });
+    const s2 = roomStats(plan, { ...defaultLayout(), pieces: [huge] }).find((r) => r.id === 'living')!;
+    expect(s2.free).toBe(0);
+  });
+
+  it('an L-shape footprint is both of its parts', () => {
+    expect(footprintArea(piece({ shape: 'lshape', w: 3000, d: 1600, arm: { w: 900, d: 700 } }))).toBeCloseTo(3000 * 900 + 900 * 700);
+  });
+
+  it('formats areas in both units, the chosen one first', () => {
+    const a = 304.8 * 304.8 * 100;
+    expect(formatArea(a, 'imperial')).toBe('100 sq ft · 9.3 m²');
+    expect(formatArea(a, 'metric')).toBe('9.3 m² · 100 sq ft');
+  });
+});
+
+describe('paint helpers', () => {
+  it('recent colours: newest first, no duplicates, at most 8', () => {
+    let r: string[] = [];
+    for (let i = 0; i < 10; i++) r = pushRecent(r, `#00000${i}`);
+    expect(r).toHaveLength(RECENT_MAX);
+    expect(r[0]).toBe('#000009');
+    r = pushRecent(r, '#000005');
+    expect(r[0]).toBe('#000005');
+    expect(r.filter((c) => c === '#000005')).toHaveLength(1);
+    expect(pushRecent(r, '#2F4F4F')[0]).toBe('#2f4f4f');
+    expect(pushRecent(r, 'red')).toEqual(r);
+  });
+
+  it('every face looking into the living room, and only those', () => {
+    const faces = wallFaces(plan);
+    const ids = facesInRoom(faces, 'living');
+    expect(ids.length).toBeGreaterThan(3);
+    for (const id of ids) expect(faces.find((f) => f.id === id)!.room).toBe('living');
+  });
+
+  it('shellChanges finds changed faces, ceiling and floors', () => {
+    const a = defaultLayout();
+    expect(shellChanges(a, { ...a })).toEqual({ walls: [], ceiling: false, floors: [] });
+    const id = Object.keys(a.wallColors)[0]!;
+    const b = {
+      ...a,
+      wallColors: { ...a.wallColors, [id]: '#2f4f4f' },
+      ceilingColor: '#eeeeee',
+      floors: { ...a.floors, master: { finish: 'marble' as const, tint: '#e6e2da' } },
+    };
+    expect(shellChanges(a, b)).toEqual({ walls: [id], ceiling: true, floors: ['master'] });
+    expect(a.wallColors[id]).toBe(DEFAULT_WALL);
+  });
+});
+
+describe('measuring tape', () => {
+  const corners = measureCorners(plan);
+
+  it('snaps to a corner within 50 mm, not beyond', () => {
+    const c = { x: Math.min(...xs), z: Math.min(...zs) };
+    expect(snapToCorner({ x: c.x + 20, z: c.z + 10 }, corners)).toEqual(c);
+    const far = { x: c.x + SNAP_MM + 5, z: c.z };
+    expect(snapToCorner(far, corners)).not.toEqual(c);
+    expect(snapToCorner({ x: 5000, z: 5000 }, [c])).toEqual({ x: 5000, z: 5000 });
+  });
+
+  it("the living room's long wall measures 33' 0\"", () => {
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const z = Math.min(...zs);
+    const a = snapToCorner({ x: minX + 20, z: z + 20 }, corners);
+    const b = snapToCorner({ x: maxX - 20, z: z + 20 }, corners);
+    expect(formatLength(Math.hypot(b.x - a.x, b.z - a.z), 'imperial')).toBe(`33' 0"`);
+  });
+});
+
+describe('form helpers', () => {
+  it('elevation accepts 0; other lengths do not', () => {
+    expect(parseField('0', 'imperial', true)).toBe(0);
+    expect(parseField('0 cm', 'metric', true)).toBe(0);
+    expect(parseField('0', 'imperial')).toBeNull();
+    expect(parseField(`2'9"`, 'imperial')).toBe(838);
+    expect(parseField('abc', 'imperial', true)).toBeNull();
+  });
+
+  it('a new piece goes inside its room', () => {
+    for (const r of plan.rooms) expect(pointInPolygon(roomCentre(r.poly, r.poly[0]!), r.poly) || roomCentre(r.poly, r.poly[0]!) === r.poly[0]).toBe(true);
+  });
+
+  it('a default L-shape arm fits its piece', () => {
+    const a = defaultArm(3000, 1600);
+    expect(a.w).toBeLessThanOrEqual(3000);
+    expect(a.d).toBeLessThan(1600);
+  });
+});
