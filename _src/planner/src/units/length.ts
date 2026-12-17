@@ -2,7 +2,11 @@ export type Units = 'imperial' | 'metric';
 
 const MM_PER_FT = 304.8;
 const MM_PER_IN = 25.4;
-const MAX_MM = 12000;
+/** The longest width, depth or arm a piece may have (mm); serialize clamps to the same. */
+export const MAX_LENGTH_MM = 12000;
+/** The tallest a piece may be, and the highest it may sit (mm); serialize clamps to the same. */
+export const MAX_HEIGHT_MM = 5000;
+const MAX_MM = MAX_LENGTH_MM;
 
 const NUM = '(\\d+(?:\\.\\d+)?|\\.\\d+)';
 const FT_IN = new RegExp(`^${NUM}\\s*(?:'|ft)\\s*(?:${NUM}\\s*(?:"|in)?)?$`);

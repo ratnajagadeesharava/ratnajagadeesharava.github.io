@@ -5,6 +5,14 @@ import type { Bounds } from '../render/lights';
 
 export type View = 'top' | 'orbit' | 'walk';
 
+/**
+ * Walk's input layer covers the canvas, so a wall pick there is sent as this bubbling
+ * CustomEvent from the layer: detail is the tap's client point, or null for the screen centre
+ * (the crosshair, while the mouse is captured).
+ */
+export const WALK_PICK = 'planner-walk-pick';
+export type WalkPickDetail = { clientX: number; clientY: number } | null;
+
 /** What the render loop and the pointer need from a view's controls. */
 export interface ViewControls {
   enabled: boolean;

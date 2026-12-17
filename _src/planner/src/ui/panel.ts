@@ -68,6 +68,8 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
           // piece shortcuts are off in Walk; a selection left behind would only confuse
           if (v.id === 'walk') pointer.select(null);
           await viewer.setView(v.id);
+          // the tape is a floor tool for Top and Orbit; it must not follow into Walk
+          if (viewer.view() === 'walk') measure.clear();
           shell.setCeiling(store.get().ceilingColor, ceilingVisible());
           syncView();
         },
@@ -78,6 +80,8 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   const syncView = () => {
     for (const b of viewBtns) b.setAttribute('aria-pressed', String(b.dataset.view === viewer.view()));
     ceilingBox.disabled = viewer.view() !== 'walk';
+    tape.disabled = viewer.view() === 'walk';
+    tape.title = tape.disabled ? 'Measure works in Top and Orbit view' : TAPE_TITLE;
   };
   const ceilId = uid('ceil');
   const ceilingBox = el('input', { id: ceilId, type: 'checkbox', checked: true, disabled: true });
@@ -96,7 +100,8 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
     sunPreview = false;
   });
 
-  const tape = el('button', { type: 'button', class: 'btn', 'aria-pressed': 'false', title: 'Measure: click two points on the floor (M). Esc clears.' }, ['Measure (M)']);
+  const TAPE_TITLE = 'Measure: click two points on the floor (M). Esc clears.';
+  const tape = el('button', { type: 'button', class: 'btn', 'aria-pressed': 'false', title: TAPE_TITLE }, ['Measure (M)']);
   tape.addEventListener('click', () => (measure.active() ? measure.clear() : measure.setActive(true)));
   const snapId = uid('snap');
   const snap = el('input', { id: snapId, type: 'checkbox' });

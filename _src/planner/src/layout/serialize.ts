@@ -2,14 +2,16 @@ import type { FloorFinish, RoomId } from '../plan/types';
 import { UNIT8 } from '../plan/unit8';
 import { DEFAULT_CEILING, FACE_IDS, defaultLayout } from './defaults';
 import type { Layout, Piece, Shape } from './types';
+import { MAX_HEIGHT_MM, MAX_LENGTH_MM } from '../units/length';
 
 const SHAPES: Shape[] = ['box', 'rounded', 'cylinder', 'lshape', 'bed'];
 const FINISHES: FloorFinish[] = ['tile', 'wood', 'marble', 'cement'];
 const ROOM_IDS = new Set<string>(UNIT8.rooms.map((r) => r.id));
 const HEX = /^#[0-9a-fA-F]{6}$/;
-const MAX_DIM = 12000;
+/** The same limits the piece form enforces, so nothing the form accepts is changed on load. */
+const MAX_DIM = MAX_LENGTH_MM;
 const MAX_POS = 100000;
-const MAX_ELEV = 5000;
+const MAX_ELEV = MAX_HEIGHT_MM;
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const num = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) ? x : null);

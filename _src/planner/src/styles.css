@@ -279,6 +279,24 @@ body {
   background: color-mix(in srgb, var(--text) 55%, transparent);
 }
 
+/* the crosshair while the mouse is captured: a click picks the wall under it */
+.walk-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.55);
+  pointer-events: none;
+}
+
+.walk-dot[hidden] {
+  display: none;
+}
+
 /* ---- panel ---------------------------------------------------------------- */
 .panel {
   display: flex;

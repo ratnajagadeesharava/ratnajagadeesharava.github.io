@@ -21,6 +21,7 @@ import type { Viewer } from '../render/renderer';
 import type { Shell } from '../render/shell';
 import type { Furniture } from '../render/furniture';
 import type { Measure } from '../interact/measure';
+import { WALK_PICK, type WalkPickDetail } from '../views/views';
 import { el, uid } from './dom';
 
 export const RECENT_MAX = 8;
@@ -104,8 +105,9 @@ export interface WallPicker {
 }
 
 /**
- * A click (not a drag) on a wall face in Orbit (or Walk) selects it; a click on a piece is
- * left to the pointer. The selected face gets a translucent accent overlay; its stored colour
+ * A click (not a drag) on a wall face in Orbit selects it; a click on a piece is left to the
+ * pointer. In Walk the input layer sends WALK_PICK events instead: the centre dot while the
+ * mouse is captured, or a tap's point on touch. The selected face gets a translucent accent overlay; its stored colour
  * is untouched.
  */
 export function attachWallPicker(viewer: Viewer, shell: Shell, furniture: Furniture, measure: Measure): WallPicker {
@@ -170,15 +172,28 @@ export function attachWallPicker(viewer: Viewer, shell: Shell, furniture: Furnit
     const d = down;
     down = null;
     if (!d || ev.pointerId !== d.id || Math.hypot(ev.clientX - d.x, ev.clientY - d.y) >= CLICK_PX) return;
-    if (viewer.view() === 'top' || measure.active()) return;
-    if (furniture.pickPiece(ev)) return;
+    if (viewer.view() !== 'orbit' || measure.active()) return;
+    pickAt(ev.clientX, ev.clientY);
+  });
+
+  // Walk's input layer covers the canvas and sends its clicks and taps here
+  (canvas.parentElement ?? canvas).addEventListener(WALK_PICK, (ev) => {
+    if (viewer.view() !== 'walk') return;
+    const at = (ev as CustomEvent<WalkPickDetail>).detail;
     const rect = canvas.getBoundingClientRect();
-    ndc.set(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
+    pickAt(at?.clientX ?? rect.left + rect.width / 2, at?.clientY ?? rect.top + rect.height / 2);
+  });
+
+  /** Selects the wall face under a client point (a piece in the way picks nothing). */
+  function pickAt(clientX: number, clientY: number): void {
+    if (furniture.pickPiece({ clientX, clientY })) return;
+    const rect = canvas.getBoundingClientRect();
+    ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(ndc, viewer.camera());
     const hit = raycaster.intersectObject(shell.walls, false)[0];
     const face = hit?.faceIndex !== undefined && hit.faceIndex !== null ? shell.faceOfTriangle(hit.faceIndex) : null;
     select(face);
-  });
+  }
 
   return {
     selected: () => selected,
@@ -295,7 +310,7 @@ export function mountPaint(
   function update(): void {
     const id = picker.selected();
     const f = id ? faceById.get(id) : undefined;
-    status.textContent = f ? `${roomName(f.room)} wall selected` : 'Click a wall in Orbit view to paint it.';
+    status.textContent = f ? `${roomName(f.room)} wall selected` : 'Click a wall in Orbit or Walk view to paint it (in Walk, aim the centre dot, or tap the wall on touch).';
     status.classList.toggle('muted', !f);
     wall.disabled = !f;
     applyRoom.disabled = !f?.room;

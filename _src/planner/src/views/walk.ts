@@ -5,13 +5,15 @@
  * hurry, Esc to free the mouse. Touch: a left-thumb joystick moves, a drag on the right half
  * looks around. A transparent layer over the canvas takes all input while Walk is on, so
  * piece dragging and the other canvas tools stay out of the way; the panel is outside it.
+ * Wall painting still works: with the mouse captured a click picks the wall under the centre
+ * dot, and a tap on touch picks the wall under the finger (sent as a WALK_PICK event).
  */
 import { Euler, PerspectiveCamera } from 'three/webgpu';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { EYE_H } from '../plan/constants';
 import { flatOutline, wallFootprints } from '../plan/derive';
 import type { Plan, Vec2 } from '../plan/types';
-import type { ViewRig } from './views';
+import { WALK_PICK, type ViewRig, type WalkPickDetail } from './views';
 import { resolveMove, walkStart, walkWorld } from './walkCollision';
 
 const M = 1 / 1000;
@@ -23,6 +25,9 @@ const TOUCH_LOOK = 0.005;
 const PITCH_MAX = (85 * Math.PI) / 180;
 /** Joystick travel radius, CSS px. */
 const STICK_R = 56;
+/** A touch that travels less than this (px) and lifts within TAP_MS is a tap: it picks a wall. */
+const TAP_PX = 8;
+const TAP_MS = 350;
 /** Arrow keys are aliases for WASD. */
 const ALIAS: Record<string, string> = { ArrowUp: 'KeyW', ArrowLeft: 'KeyA', ArrowDown: 'KeyS', ArrowRight: 'KeyD' };
 const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', ...Object.keys(ALIAS)]);
@@ -56,21 +61,50 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
   const stickKnob = document.createElement('div');
   stickKnob.className = 'walk-knob';
   stickBase.append(stickKnob);
-  layer.append(hint, stickBase);
+  // the crosshair: while the mouse is captured, a click picks the wall under it
+  const dot = document.createElement('div');
+  dot.className = 'walk-dot';
+  dot.hidden = true;
+  layer.append(hint, stickBase, dot);
   host.append(layer);
 
   const coarse = matchMedia('(pointer: coarse)');
   const setHint = () => {
     hint.textContent = coarse.matches
-      ? 'Left thumb moves · drag on the right to look'
-      : 'Click to look around · WASD to move · Shift to hurry · Esc frees the mouse';
+      ? 'Left thumb moves · drag on the right to look · tap a wall to paint it'
+      : 'Click to look around · WASD to move · Shift to hurry · click a wall at the centre dot to paint it · Esc frees the mouse';
   };
+  /** Asks the Paint section's picker for the wall at a point (null: the centre dot). */
+  const pick = (at: WalkPickDetail) =>
+    layer.dispatchEvent(new CustomEvent<WalkPickDetail>(WALK_PICK, { detail: at, bubbles: true }));
 
   const look = new PointerLockControls(cam, layer);
   look.enabled = false;
   look.addEventListener('change', requestRender);
-  look.addEventListener('lock', () => (hint.hidden = true));
-  look.addEventListener('unlock', () => (hint.hidden = false));
+  look.addEventListener('lock', () => {
+    hint.hidden = true;
+    dot.hidden = false;
+  });
+  look.addEventListener('unlock', () => {
+    hint.hidden = false;
+    dot.hidden = true;
+  });
+  /**
+   * Captures the mouse. Chrome refuses a re-lock right after Esc (the promise rejects): the
+   * "click to look around" hint stays up so the next click tries again.
+   */
+  const lock = () => {
+    const showHint = () => {
+      setHint();
+      hint.hidden = false;
+    };
+    try {
+      const p = layer.requestPointerLock() as unknown as Promise<void> | undefined;
+      p?.catch?.(showHint);
+    } catch {
+      showHint();
+    }
+  };
 
   // ---- keyboard
   const keys = new Set<string>();
@@ -85,12 +119,15 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
   // ---- touch: joystick (left half) and look (right half); a mouse click captures the pointer
   let stick: { id: number; x: number; y: number; jx: number; jy: number } | null = null;
   let drag: { id: number; x: number; y: number } | null = null;
+  const taps = new Map<number, { x: number; y: number; t: number }>();
   layer.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
     if (ev.pointerType === 'mouse') {
-      if (!look.isLocked) look.lock();
+      if (!look.isLocked) lock();
+      else if (ev.button === 0) pick(null);
       return;
     }
+    taps.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: performance.now() });
     const rect = layer.getBoundingClientRect();
     try {
       layer.setPointerCapture(ev.pointerId);
@@ -137,8 +174,15 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
       stickBase.hidden = true;
     }
     if (drag && ev.pointerId === drag.id) drag = null;
+    taps.delete(ev.pointerId);
   };
-  layer.addEventListener('pointerup', end);
+  layer.addEventListener('pointerup', (ev) => {
+    const t = taps.get(ev.pointerId);
+    end(ev);
+    if (t && Math.hypot(ev.clientX - t.x, ev.clientY - t.y) < TAP_PX && performance.now() - t.t < TAP_MS) {
+      pick({ clientX: ev.clientX, clientY: ev.clientY });
+    }
+  });
   layer.addEventListener('pointercancel', end);
   layer.addEventListener('lostpointercapture', end);
   layer.addEventListener('contextmenu', (ev) => ev.preventDefault());
@@ -198,7 +242,9 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
         keys.clear();
         stick = null;
         drag = null;
+        taps.clear();
         stickBase.hidden = true;
+        dot.hidden = true;
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);
         window.removeEventListener('blur', onBlur);

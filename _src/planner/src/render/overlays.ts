@@ -10,6 +10,7 @@
 import {
   BufferAttribute,
   BufferGeometry,
+  type Camera,
   Color,
   DoubleSide,
   Group,
@@ -27,6 +28,20 @@ import { formatLength } from '../units/length';
 import type { Viewer } from './renderer';
 
 const M = 1 / 1000;
+
+const projected = new Vector3();
+
+/**
+ * Puts an HTML label over a 3D point, or hides it when the point is behind the camera (a
+ * projection would mirror it onto the screen) or well off screen. w and h are the canvas's
+ * CSS size.
+ */
+export function placeLabel(el: HTMLElement, at: Vector3, cam: Camera, w: number, h: number): void {
+  const v = projected.copy(at).project(cam);
+  const visible = v.z > -1 && v.z < 1 && Math.abs(v.x) < 1.2 && Math.abs(v.y) < 1.2;
+  el.hidden = !visible;
+  if (visible) el.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px) translate(-50%, -50%)`;
+}
 
 export const FIT_COLOR: Record<FitState, string> = { ok: '#6366f1', tight: '#fbbf24', hit: '#f87171' };
 export const TIGHT_NOTE = 'Tight: plan sizes may be off by ~3″';
@@ -185,7 +200,6 @@ export function createOverlays(
   const clearLabels = [0, 1, 2, 3].map(() => mkLabel('fit-label'));
   const chip = mkLabel('fit-chip');
   const labels = [...clearLabels, chip];
-  const v = new Vector3();
 
   const place = () => {
     const w = viewer.dom.clientWidth;
@@ -196,10 +210,7 @@ export function createOverlays(
         l.el.hidden = true;
         continue;
       }
-      v.copy(l.at).project(cam);
-      const visible = v.z > -1 && v.z < 1 && Math.abs(v.x) < 1.2 && Math.abs(v.y) < 1.2;
-      l.el.hidden = !visible;
-      if (visible) l.el.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px) translate(-50%, -50%)`;
+      placeLabel(l.el, l.at, cam, w, h);
     }
   };
   viewer.onRender(place);

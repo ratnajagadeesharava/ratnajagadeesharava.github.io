@@ -14,13 +14,19 @@ export function mountSelected(root: HTMLElement, ctx: { store: Store; pointer: P
     const id = pointer.selected();
     return id ? store.get().pieces.find((p) => p.id === id) : undefined;
   };
+  /**
+   * The piece the form is showing. Edits commit to it, not to the current selection: a click on
+   * another piece selects it on pointerdown, before the edited field blurs and fires change.
+   */
+  let shownId: string | null = null;
+  const shown = (): Piece | undefined => (shownId ? store.get().pieces.find((p) => p.id === shownId) : undefined);
   /** A colour drag in progress has put history-less previews in the store. */
   let previewing = false;
 
   const form = pieceForm(() => store.get().units, {
     idPrefix: 'sel',
     onCommit({ colorPreview }) {
-      const p = current();
+      const p = shown();
       const spec = form.values();
       if (!p || !spec || p.locked) return;
       const next: Piece = { ...p, ...spec };
@@ -40,7 +46,7 @@ export function mountSelected(root: HTMLElement, ctx: { store: Store; pointer: P
   const rotId = uid('sel-rot');
   const rot = el('input', { id: rotId, type: 'number', min: 0, max: 359, step: 15 });
   rot.addEventListener('change', () => {
-    const p = current();
+    const p = shown();
     const v = Number(rot.value);
     if (!p || p.locked || !Number.isFinite(v)) return;
     store.set(replacePiece(store.get(), { ...p, rot: mod360(v) }));
@@ -92,8 +98,12 @@ export function mountSelected(root: HTMLElement, ctx: { store: Store; pointer: P
   ]);
   root.append(empty, body);
 
-  let shownId: string | null = null;
   function update(): void {
+    // switching pieces: a field still being edited commits (on blur) to the piece it was typed for
+    if (shownId !== (pointer.selected() ?? null)) {
+      const active = document.activeElement as HTMLElement | null;
+      if (active && body.contains(active)) active.blur();
+    }
     const p = current();
     empty.hidden = !!p;
     body.hidden = !p;

@@ -1,6 +1,6 @@
 /** The piece fields shared by Add piece and Selected: name, shape, sizes, L-shape arm, elevation, colour. */
 import type { Piece, Shape } from '../layout/types';
-import type { Units } from '../units/length';
+import { MAX_HEIGHT_MM, type Units } from '../units/length';
 import { el, isFocused, uid } from './dom';
 import { lengthField, type LengthField } from './fields';
 
@@ -55,10 +55,11 @@ export function pieceForm(units: () => Units, opts: PieceFormOpts): PieceForm {
   const lf = (label: string, extra?: Parameters<typeof lengthField>[2]) => lengthField(label, units, { onInput: input, onCommit: commit, ...extra });
   const w = lf('Width');
   const d = lf('Depth');
-  const h = lf('Height');
+  // a saved plan keeps heights and elevations up to MAX_HEIGHT_MM, so the form stops there too
+  const h = lf('Height', { max: MAX_HEIGHT_MM });
   const armW = lf('Arm width', { extra: (mm) => (w.value() !== null && mm > w.value()! ? 'Arm is wider than the piece' : null) });
   const armD = lf('Arm depth', { extra: (mm) => (d.value() !== null && mm > d.value()! ? 'Arm is deeper than the piece' : null) });
-  const elev = lf('Elevation', { allowZero: true });
+  const elev = lf('Elevation', { allowZero: true, max: MAX_HEIGHT_MM });
   const lengths: LengthField[] = [w, d, h, armW, armD, elev];
 
   const colorId = uid(`${opts.idPrefix}-color`);

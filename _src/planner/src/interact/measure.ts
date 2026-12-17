@@ -10,6 +10,7 @@ import { BufferAttribute, BufferGeometry, Group, LineBasicNodeMaterial, LineSegm
 import { wallFootprints } from '../plan/derive';
 import type { Plan, Vec2 } from '../plan/types';
 import type { Store } from '../layout/store';
+import { placeLabel } from '../render/overlays';
 import type { Viewer } from '../render/renderer';
 import { formatLength } from '../units/length';
 
@@ -91,7 +92,8 @@ export function createMeasure(viewer: Viewer, plan: Plan, store: Store, labelRoo
   const plane = new Plane(new Vector3(0, 1, 0), 0);
   const hit = new Vector3();
   const anchor = new Vector3();
-  const v = new Vector3();
+  /** The label has a line to name (it may still be hidden while its anchor is behind the camera). */
+  let labelOn = false;
   const subs = new Set<(on: boolean) => void>();
 
   let on = false;
@@ -112,6 +114,7 @@ export function createMeasure(viewer: Viewer, plan: Plan, store: Store, labelRoo
   function draw(): void {
     if (!a || !b) {
       line.visible = false;
+      labelOn = false;
       label.hidden = true;
       viewer.requestRender();
       return;
@@ -130,17 +133,15 @@ export function createMeasure(viewer: Viewer, plan: Plan, store: Store, labelRoo
     line.visible = true;
     anchor.set(((a.x + b.x) / 2) * M, y, ((a.z + b.z) / 2) * M);
     label.textContent = formatLength(len, store.get().units);
-    label.hidden = false;
+    labelOn = true;
     place();
     viewer.requestRender();
   }
 
   function place(): void {
-    if (label.hidden) return;
-    v.copy(anchor).project(viewer.camera());
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
-    label.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px) translate(-50%, -50%)`;
+    if (!labelOn) return;
+    // hidden while the line's middle is behind the camera, like the fit labels
+    placeLabel(label, anchor, viewer.camera(), canvas.clientWidth, canvas.clientHeight);
   }
   viewer.onRender(place);
   store.subscribe(() => {
@@ -148,6 +149,8 @@ export function createMeasure(viewer: Viewer, plan: Plan, store: Store, labelRoo
   });
 
   function setActive(next: boolean): void {
+    // the tape measures on the floor from above: not in Walk
+    if (next && viewer.view() === 'walk') return;
     if (next === on) return;
     on = next;
     canvas.classList.toggle('measuring', on);

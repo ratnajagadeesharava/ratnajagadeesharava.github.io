@@ -106,8 +106,8 @@ export function debounce(fn: () => void, ms: number): { call(): void; flush(): v
 
 // ---- banners -----------------------------------------------------------------
 
-/** A dismissible notice over the view. Returns a function that removes it. */
-export function showBanner(host: HTMLElement, text: string): () => void {
+/** A dismissible notice over the view. Returns a function that removes it; onDismiss runs when its × is clicked. */
+export function showBanner(host: HTMLElement, text: string, onDismiss?: () => void): () => void {
   let stack = host.querySelector<HTMLElement>(':scope > .banners');
   if (!stack) {
     stack = el('div', { class: 'banners' });
@@ -116,9 +116,27 @@ export function showBanner(host: HTMLElement, text: string): () => void {
   const close = el('button', { type: 'button', class: 'btn icon', 'aria-label': 'Dismiss' }, ['×']);
   const banner = el('div', { class: 'banner', role: 'alert' }, [el('span', {}, [text]), close]);
   const remove = () => banner.remove();
-  close.addEventListener('click', remove);
+  close.addEventListener('click', () => {
+    remove();
+    onDismiss?.();
+  });
   stack.append(banner);
   return remove;
+}
+
+/**
+ * Shows one banner while saving fails and removes it once a save works. Dismissing the banner
+ * forgets it, so the next failure shows a fresh one instead of failing silently.
+ */
+export function saveErrorReporter(host: HTMLElement): (err: string | null) => void {
+  let shown: (() => void) | null = null;
+  return (err) => {
+    if (err && !shown) shown = showBanner(host, err, () => (shown = null));
+    else if (!err && shown) {
+      shown();
+      shown = null;
+    }
+  };
 }
 
 // ---- the Layouts section -----------------------------------------------------
@@ -138,15 +156,8 @@ export function mountLayouts(ctx: LayoutsContext): HTMLDetailsElement {
   const io = () => import('../io');
 
   // ---- saving
-  let saveError: (() => void) | null = null;
-  const save = () => {
-    const err = saveLibrary(storage, lib);
-    if (err && !saveError) saveError = showBanner(bannerHost, err);
-    else if (!err && saveError) {
-      saveError();
-      saveError = null;
-    }
-  };
+  const reportSave = saveErrorReporter(bannerHost);
+  const save = () => reportSave(saveLibrary(storage, lib));
   const autosave = debounce(save, SAVE_DELAY);
   store.subscribe((l) => {
     lib = { ...lib, layouts: { ...lib.layouts, [lib.active]: { ...l, name: lib.active } } };

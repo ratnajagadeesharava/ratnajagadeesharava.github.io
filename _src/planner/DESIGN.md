@@ -1,6 +1,6 @@
 # Flat Planner — design
 
-Status: draft, awaiting approval · 2026-12-17
+Status: approved · implemented · 2026-12-17
 
 ## Intent
 
