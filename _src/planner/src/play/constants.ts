@@ -23,3 +23,5 @@ export const LIFT_DOOR_H = 2100;
 export const LIFT_CAR = { w: 1300, d: 2000 } as const;
 /** Default drawer depth = d - DRAWER_GAP. */
 export const DRAWER_GAP = 50;
+/** Display names of the body presets. */
+export const BODY_LABELS = { person: 'Person', tray: 'Person with tray', wheelchair: 'Wheelchair', vacuum: 'Robot vacuum' } as const;

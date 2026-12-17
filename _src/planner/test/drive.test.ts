@@ -1,0 +1,307 @@
+import { describe, expect, it } from 'vitest';
+import { OrthographicCamera, Scene } from 'three/webgpu';
+import { UNIT8 } from '../src/plan/unit8';
+import { buildFitWorld, type FitWorld } from '../src/fit/fit';
+import { doorHinge } from '../src/fit/fronts';
+import type { Piece } from '../src/layout/types';
+import type { Vec2 } from '../src/plan/types';
+import { createStore } from '../src/layout/store';
+import { defaultLayout } from '../src/layout/defaults';
+import { collides, driveWorld, type Body, type Pose } from '../src/play/sweep';
+import { ARRIVE, BODY_PRESETS } from '../src/play/constants';
+import { createDoorState } from '../src/play/doorState';
+import { createFrontState } from '../src/play/frontState';
+import { createDrive, mainDoorInside, openFrontSolids, stepDrive } from '../src/play/drive';
+import type { Viewer } from '../src/render/renderer';
+import type { Pointer } from '../src/interact/pointer';
+
+const rect = (x0: number, z0: number, x1: number, z1: number): Vec2[] => [
+  { x: x0, z: z0 }, { x: x1, z: z0 }, { x: x1, z: z1 }, { x: x0, z: z1 },
+];
+const synth = (walls: Vec2[][]): FitWorld =>
+  ({
+    plan: { rooms: [] },
+    walls: walls.map((poly, i) => ({ id: `w${i}`, poly })),
+    swings: [],
+    obstacles: [],
+    outline: rect(-1e5, -1e5, 1e5, 1e5),
+  }) as unknown as FitWorld;
+
+const person: Body = { key: 'person', ...BODY_PRESETS.person, label: 'Person' };
+const open = driveWorld(synth([]), [], []);
+const turnDiff = (a: number, b: number) => Math.abs(((((b - a) % 360) + 540) % 360) - 180);
+
+describe('stepDrive', () => {
+  it('reaches a target 1 m ahead in about 0.67 s of 16 ms steps', () => {
+    let pose: Pose = { x: 0, z: 0, yaw: 0 };
+    const target = { x: 0, z: 1000, yaw: 0 };
+    let t = 0;
+    while (Math.hypot(target.x - pose.x, target.z - pose.z) > ARRIVE && t < 3000) {
+      pose = stepDrive({ pose, target, keys: { f: 0, turn: 0 } }, person, open, 16).pose;
+      t += 16;
+    }
+    expect(Math.hypot(target.x - pose.x, target.z - pose.z)).toBeLessThanOrEqual(ARRIVE);
+    expect(t / 1000).toBeGreaterThan(0.6);
+    expect(t / 1000).toBeLessThan(0.75);
+    // arrived: further steps do not move it
+    const again = stepDrive({ pose, target, keys: { f: 0, turn: 0 } }, person, open, 16).pose;
+    expect(again).toEqual(pose);
+  });
+
+  it('turns toward a target behind the car', () => {
+    let pose: Pose = { x: 0, z: 0, yaw: 0 };
+    const target = { x: 0, z: -2000, yaw: 0 };
+    pose = stepDrive({ pose, target, keys: { f: 0, turn: 0 } }, person, open, 16).pose;
+    expect(turnDiff(pose.yaw, 180)).toBeLessThan(180);
+    expect(Math.hypot(pose.x, pose.z)).toBeLessThan(1); // turns on the spot first
+    for (let i = 0; i < 60; i++) pose = stepDrive({ pose, target, keys: { f: 0, turn: 0 } }, person, open, 16).pose;
+    // now heading straight at the target (forward is (-sin yaw, cos yaw)) and closing in
+    const bearing = (Math.atan2(-(target.x - pose.x), target.z - pose.z) * 180) / Math.PI;
+    expect(turnDiff(pose.yaw, bearing)).toBeLessThan(1);
+    expect(turnDiff(pose.yaw, 180)).toBeLessThan(10);
+    expect(pose.z).toBeLessThan(-100);
+  });
+
+  it('drives with W/S and turns with A/D', () => {
+    let pose: Pose = { x: 0, z: 0, yaw: 0 };
+    pose = stepDrive({ pose, target: null, keys: { f: 1, turn: 0 } }, person, open, 100).pose;
+    expect(pose.z).toBeCloseTo(150, 5);
+    pose = stepDrive({ pose, target: null, keys: { f: 0, turn: 1 } }, person, open, 100).pose;
+    expect(pose.yaw).toBeCloseTo(27, 5);
+    pose = stepDrive({ pose, target: null, keys: { f: -1, turn: 0 } }, person, open, 100).pose;
+    expect(pose.z).toBeLessThan(150);
+  });
+
+  it('stops at a wall with hit.kind wall', () => {
+    const w = driveWorld(synth([rect(-2000, 800, 2000, 915)]), [], []);
+    let pose: Pose = { x: 0, z: 0, yaw: 0 };
+    const target = { x: 0, z: 2000, yaw: 0 };
+    let hit: string | undefined;
+    for (let i = 0; i < 200; i++) {
+      const r = stepDrive({ pose, target, keys: { f: 0, turn: 0 } }, person, w, 16);
+      pose = r.pose;
+      hit ??= r.hit?.kind;
+    }
+    expect(hit).toBe('wall');
+    expect(pose.z + person.d / 2).toBeLessThanOrEqual(800);
+    expect(pose.z + person.d / 2).toBeGreaterThan(760);
+  });
+
+  it('never overlaps at a 100 ms frame on a dense random set of moves', () => {
+    const w = driveWorld(
+      synth([rect(-3000, -3000, 3000, -2885), rect(-3000, 2885, 3000, 3000), rect(-3000, -3000, -2885, 3000), rect(2885, -3000, 3000, 3000), rect(-200, -1500, -85, 1500), rect(800, 300, 1400, 700)]),
+      [],
+      [{ name: 'door', kind: 'leaf', polys: [rect(-1500, 900, -1460, 1800)], lo: 0, hi: 2100 }],
+    );
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    let pose: Pose = { x: 1500, z: -1500, yaw: 0 };
+    expect(collides(person, pose, w)).toBeNull();
+    for (let i = 0; i < 1500; i++) {
+      const target = rnd() < 0.5 ? { x: rnd() * 6000 - 3000, z: rnd() * 6000 - 3000, yaw: 0 } : null;
+      const keys = { f: Math.floor(rnd() * 3) - 1, turn: Math.floor(rnd() * 3) - 1 };
+      pose = stepDrive({ pose, target, keys }, person, w, 100).pose;
+      expect(collides(person, pose, w)).toBeNull();
+    }
+  });
+
+  it('escapes when a door leaf has closed onto the car', () => {
+    const leaf = { name: 'door', kind: 'leaf' as const, polys: [rect(-500, -20, 500, 20)], lo: 0, hi: 2100 };
+    const w = driveWorld(synth([]), [], [leaf]);
+    let pose: Pose = { x: 0, z: 0, yaw: 0 };
+    expect(collides(person, pose, w)).not.toBeNull();
+    pose = stepDrive({ pose, target: null, keys: { f: 1, turn: 0 } }, person, w, 16).pose;
+    expect(collides(person, pose, w)).toBeNull();
+    const before = pose;
+    // and keeps driving normally afterwards
+    pose = stepDrive({ pose, target: null, keys: { f: 1, turn: 0 } }, person, w, 100).pose;
+    expect(collides(person, pose, w)).toBeNull();
+    expect(pose).not.toEqual(before);
+  });
+});
+
+describe('openFrontSolids', () => {
+  it('ignores stale open ids: deleted pieces, sliding or no front, and the carried piece', () => {
+    const world = buildFitWorld(UNIT8);
+    const base = { name: 'Wardrobe', shape: 'box' as const, w: 1200, d: 600, h: 2000, color: '#888', x: 5029, z: 4865, rot: 0, elevation: 0, locked: false };
+    const hinged: Piece = { ...base, id: 'h', front: { kind: 'hinged', leaves: 2 } };
+    const sliding: Piece = { ...base, id: 's', front: { kind: 'sliding' } };
+    const none: Piece = { ...base, id: 'n' };
+    const open = new Set(['h', 's', 'n', 'gone']);
+    const s = openFrontSolids(world, [hinged, sliding, none], open);
+    expect(s.map((x) => x.kind)).toEqual(['front']);
+    expect(s[0]!.polys.length).toBe(2);
+    expect(openFrontSolids(world, [hinged], open, 'h')).toEqual([]);
+    expect(openFrontSolids(world, [hinged], new Set())).toEqual([]);
+  });
+});
+
+describe('mainDoorInside', () => {
+  it('is 600 mm inside the main door, facing in, and free', () => {
+    const p = mainDoorInside(UNIT8);
+    const h = doorHinge(UNIT8, 'door-main')!;
+    const c = { x: h.hinge.x + (h.closed.x * h.width) / 2, z: h.hinge.z + (h.closed.z * h.width) / 2 };
+    expect(Math.hypot(p.x - c.x, p.z - c.z)).toBeCloseTo(600, 3);
+    // forward (local +z) points along the door's open direction
+    const r = (p.yaw * Math.PI) / 180;
+    expect(-Math.sin(r) * h.open.x + Math.cos(r) * h.open.z).toBeCloseTo(1, 6);
+    const w = driveWorld(buildFitWorld(UNIT8), [], []);
+    expect(collides(person, p, w)).toBeNull();
+  });
+});
+
+/** A viewer stand-in: counts holds, runs frame callbacks on demand. */
+function viewerStub() {
+  let n = 0;
+  const frameFns = new Set<(dt: number) => void>();
+  const viewFns = new Set<(v: string) => void>();
+  const cam = new OrthographicCamera(-5, 5, 5, -5, 0.1, 100);
+  let view = 'top';
+  const controls = { enabled: true, mouseButtons: { LEFT: 0, MIDDLE: 1, RIGHT: 2 }, touches: { ONE: 0, TWO: 1 } };
+  const v = {
+    scene: new Scene(),
+    dom: Object.assign(new EventTarget(), { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 1000 }) }),
+    camera: () => cam,
+    controls: () => controls,
+    view: () => view,
+    requestRender() {},
+    hold() {
+      n++;
+      let done = false;
+      return () => {
+        if (!done) {
+          done = true;
+          n--;
+        }
+      };
+    },
+    holds: () => n,
+    onFrame(fn: (dt: number) => void) {
+      frameFns.add(fn);
+      return () => void frameFns.delete(fn);
+    },
+    onView(fn: (v: string) => void) {
+      viewFns.add(fn);
+      return () => void viewFns.delete(fn);
+    },
+  };
+  return {
+    viewer: v as unknown as Viewer,
+    controls,
+    frame: (dt = 16) => frameFns.forEach((f) => f(dt)),
+    setView: (x: string) => {
+      view = x;
+      viewFns.forEach((f) => f(x));
+    },
+  };
+}
+
+const pieceA: Piece = {
+  id: 'A', name: 'Armchair', shape: 'box', w: 800, d: 700, h: 900, color: '#888',
+  x: 5029, z: 4865, rot: 0, elevation: 300, locked: false,
+};
+
+function setup() {
+  const stub = viewerStub();
+  const store = createStore({ ...defaultLayout(), pieces: [pieceA] });
+  const win = new EventTarget();
+  const hud = { textContent: '', hidden: true } as unknown as HTMLElement;
+  let enabledPointer = true;
+  const pointer = { setEnabled: (on: boolean) => (enabledPointer = on), selected: () => 'A', select() {}, onSelect: () => () => {} } as unknown as Pointer;
+  const drive = createDrive({
+    viewer: stub.viewer,
+    store,
+    world: buildFitWorld(UNIT8),
+    pointer,
+    doors: createDoorState(UNIT8),
+    fronts: createFrontState(),
+    hud,
+    win,
+  });
+  const key = (type: string, code: string) => win.dispatchEvent(Object.assign(new Event(type), { code, key: code }));
+  return { ...stub, store, drive, win, hud, key, pointerOn: () => enabledPointer };
+}
+
+describe('createDrive', () => {
+  it('carry falls back to person when the carried piece goes away', () => {
+    const s = setup();
+    expect(s.drive.body().key).toBe('person');
+    expect(s.drive.carry('A')).toBe(true);
+    expect(s.drive.body()).toMatchObject({ key: 'carry', w: 800, d: 700, h: 900 });
+    s.store.set({ ...s.store.get(), pieces: [] });
+    expect(s.drive.body().key).toBe('person');
+    // undo brings A back, but the body stays person (no ghost carry)
+    s.store.undo();
+    expect(s.drive.body().key).toBe('person');
+    // reset (layout switch) without A also falls back
+    s.drive.carry('A');
+    s.store.reset({ ...defaultLayout(), pieces: [] });
+    expect(s.drive.body().key).toBe('person');
+    // undo of the add that made A
+    const s2 = setup();
+    s2.store.reset({ ...defaultLayout(), pieces: [] });
+    s2.store.set({ ...s2.store.get(), pieces: [pieceA] });
+    s2.drive.carry('A');
+    s2.store.undo();
+    expect(s2.drive.body().key).toBe('person');
+  });
+
+  it('holds are released on enable(false) mid-motion, on a view change and when the car stops', () => {
+    const s = setup();
+    s.drive.enable(true);
+    expect(s.pointerOn()).toBe(false);
+    expect(s.controls.mouseButtons.LEFT).not.toBe(0);
+    s.key('keydown', 'KeyW');
+    expect(s.viewer.holds()).toBe(1);
+    s.frame();
+    s.frame();
+    expect(s.viewer.holds()).toBe(1);
+    s.drive.enable(false);
+    expect(s.viewer.holds()).toBe(0);
+    expect(s.pointerOn()).toBe(true);
+    expect(s.controls.mouseButtons.LEFT).toBe(0);
+
+    // a view change mid-motion
+    s.drive.enable(true);
+    s.key('keydown', 'KeyW');
+    s.frame();
+    expect(s.viewer.holds()).toBe(1);
+    s.setView('orbit');
+    expect(s.viewer.holds()).toBe(0);
+    expect(s.drive.enabled()).toBe(true);
+
+    // released after 2 still frames
+    s.key('keydown', 'KeyD');
+    s.frame();
+    s.key('keyup', 'KeyD');
+    s.frame();
+    s.frame();
+    s.frame();
+    expect(s.viewer.holds()).toBe(0);
+
+    // Walk turns Drive off; Esc too
+    s.setView('walk');
+    expect(s.drive.enabled()).toBe(false);
+    s.drive.enable(true);
+    s.key('keydown', 'Escape');
+    expect(s.drive.enabled()).toBe(false);
+    expect(s.viewer.holds()).toBe(0);
+    s.drive.dispose();
+    expect(s.viewer.holds()).toBe(0);
+  });
+
+  it('records the narrowest gap only while moving, and resetRun clears it', () => {
+    const s = setup();
+    s.drive.enable(true);
+    expect(s.drive.narrowest()).toBeNull();
+    s.key('keydown', 'KeyW');
+    for (let i = 0; i < 10; i++) s.frame();
+    s.key('keyup', 'KeyW');
+    const n = s.drive.narrowest();
+    expect(n).not.toBeNull();
+    expect(n!.width).toBeGreaterThan(600);
+    expect(s.hud.textContent).toContain('Narrowest so far');
+    s.drive.resetRun();
+    expect(s.drive.narrowest()).toBeNull();
+  });
+});

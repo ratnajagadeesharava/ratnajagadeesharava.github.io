@@ -21,7 +21,8 @@ import { createDoorState, nearestDoor, roomName } from './play/doorState';
 import { createFrontState } from './play/frontState';
 import { DOOR_H } from './plan/constants';
 import { doorHinge } from './fit/fronts';
-import type { MoodControl } from './ui/panel';
+import type { DriveControl, MoodControl } from './ui/panel';
+import type { Drive } from './play/drive';
 
 /** Typing in a form field must not switch looks or doors. */
 function isEditable(t: EventTarget | null): boolean {
@@ -152,16 +153,41 @@ async function main(): Promise<void> {
   });
   overlays.refreshAll();
 
+  // ---- Drive mode: the play chunk loads on the first Drive click or C
+  const driveHud = document.createElement('div');
+  driveHud.className = 'drive-hud';
+  driveHud.hidden = true;
+  driveHud.setAttribute('aria-live', 'polite');
+  stage.append(driveHud);
+  let drive: Drive | null = null;
+  let driveLoading: Promise<Drive> | null = null;
+  const driveLoaded = new Set<(d: Drive) => void>();
+  const driveControl: DriveControl = {
+    get: () => drive,
+    load: () =>
+      (driveLoading ??= import('./play/drive').then((m) => {
+        const d = m.createDrive({ viewer, store, world, pointer, doors, fronts, hud: driveHud, context: null });
+        drive = d;
+        driveLoaded.forEach((f) => f(d));
+        return d;
+      })),
+    onLoad: (fn) => void driveLoaded.add(fn),
+  };
+
   const picker = attachWallPicker(viewer, shell, furniture, measure);
   const panel = document.getElementById('panel');
   const layouts = mountLayouts({ viewer, store, storage, library: lib, bannerHost: stage });
-  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts });
+  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts, drive: driveControl });
   viewer.requestRender();
 
   // N switches Day / Evening; in Walk, E opens or closes the door ahead
   window.addEventListener('keydown', (ev) => {
     if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey || ev.repeat || isEditable(ev.target)) return;
-    if (ev.code === 'KeyN') {
+    if (ev.code === 'KeyC' && viewer.view() !== 'walk') {
+      const wasOn = drive?.enabled() ?? false;
+      if (!wasOn) measure.clear();
+      void driveControl.load().then((d) => d.enable(!wasOn));
+    } else if (ev.code === 'KeyN') {
       moodControl.set(mood === 'day' ? 'evening' : 'day');
     } else if (ev.code === 'KeyE' && viewer.view() === 'walk') {
       const cam = viewer.camera();
@@ -211,6 +237,11 @@ async function main(): Promise<void> {
       mood: moodControl,
       addPiece,
       frames: () => viewer.frames(),
+      /** The drive once loaded (Drive click or C), or null; loadDrive() loads it. */
+      get drive() {
+        return drive;
+      },
+      loadDrive: driveControl.load,
     };
     console.info(`planner: ${viewer.isWebGPU ? 'WebGPU' : 'WebGL2'} backend, ${viewer.tier} tier`);
   }

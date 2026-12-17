@@ -1,6 +1,6 @@
 /**
  * The planner's control panel: a 320 px right-hand sidebar, or below 768 px a bottom sheet
- * dragged by its handle. Sections: View, Units, Add piece, Selected, Paint, Floors, Rooms.
+ * dragged by its handle. Sections: View, Drive, Units, Add piece, Selected, Paint, Floors, Rooms.
  *
  * Every change goes through the store (with history), and the panel and the shell follow
  * store changes, so undo and redo cover painting, floors, pieces, sun and units.
@@ -10,6 +10,11 @@ import type { Measure } from '../interact/measure';
 import type { Pointer } from '../interact/pointer';
 import type { Layout } from '../layout/types';
 import type { FrontState } from '../play/frontState';
+import type { Drive } from '../play/drive';
+import type { Body } from '../play/sweep';
+import { BODY_LABELS, BODY_PRESETS } from '../play/constants';
+import { narrowestText } from '../play/hud';
+import { lengthField } from './fields';
 import type { Mood } from '../render/mood';
 import type { Store } from '../layout/store';
 import { setSun } from '../render/lights';
@@ -36,6 +41,16 @@ export interface PanelContext {
   mood?: MoodControl;
   /** Open fronts (the Selected form's Open toggle). */
   fronts?: FrontState;
+  /** Drive mode, loaded on first use (the play chunk is lazy). */
+  drive?: DriveControl;
+}
+
+export interface DriveControl {
+  /** The drive, or null until it has been loaded. */
+  get(): Drive | null;
+  load(): Promise<Drive>;
+  /** Runs once the drive has loaded, before load() resolves. */
+  onLoad(fn: (d: Drive) => void): void;
 }
 
 export interface MoodControl {
@@ -108,6 +123,7 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
           if (viewer.view() === 'walk') measure.clear();
           shell.setCeiling(store.get().ceilingColor, ceilingVisible());
           syncView();
+          driveSec?.update();
         },
       },
       [v.label],
@@ -150,6 +166,9 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
     el('div', { class: 'actions' }, [tape, el('label', { class: 'check', for: snapId, title: 'Dragged pieces snap flush to the nearest wall (Alt inverts)' }, [snap, 'Snap to wall'])]),
   ]);
 
+  // ---- Drive
+  const driveSec = ctx.drive ? mountDrive(ctx.drive, ctx) : null;
+
   // ---- Units
   const unitName = uid('units');
   const unitRadios = (['imperial', 'metric'] as Units[]).map((u) => {
@@ -181,7 +200,7 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   const roomsBody = el('div');
   const roomsSec = section('Rooms', [roomsBody]);
 
-  const scroll = el('div', { class: 'panel-scroll' }, [...(ctx.top ?? []), viewSec, unitsSec, addSec, selSec, paintSec, floorSec, roomsSec]);
+  const scroll = el('div', { class: 'panel-scroll' }, [...(ctx.top ?? []), viewSec, driveSec?.root, unitsSec, addSec, selSec, paintSec, floorSec, roomsSec]);
   root.replaceChildren(header, scroll);
 
   // ---- updates, coalesced to one per frame (drags change the store every frame)
@@ -201,6 +220,7 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
     sun.value = String(Math.round(l.sunAngle));
     sunOut.textContent = `${Math.round(l.sunAngle)}°`;
     selected.update();
+    driveSec?.update();
     paint.update();
     floors.update();
     // the room list waits for the end of a drag
@@ -229,6 +249,8 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   });
   measure.onChange((on) => {
     tape.setAttribute('aria-pressed', String(on));
+    // the tape and the car both own canvas presses: the newer one wins
+    if (on) ctx.drive?.get()?.enable(false);
     pointer.setEnabled(!on);
   });
 
@@ -240,6 +262,99 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
 
   syncView();
   render();
+}
+
+type BodyChoice = keyof typeof BODY_PRESETS | 'custom';
+const CUSTOM_DEFAULT = { w: 600, d: 600, h: 1200 };
+
+/**
+ * The Drive section: body (presets or Custom W x D x H), Carry selected piece, Drive (C),
+ * the run's narrowest gap, Reset. The drive itself loads on the first Drive or Carry click.
+ */
+function mountDrive(dc: DriveControl, ctx: PanelContext): { root: HTMLElement; update(): void } {
+  const { store, pointer, measure, viewer } = ctx;
+  const units = () => store.get().units;
+  const choices: BodyChoice[] = ['person', 'tray', 'wheelchair', 'vacuum', 'custom'];
+  const selId = uid('body');
+  const select = el(
+    'select',
+    { id: selId },
+    [...choices.map((c) => el('option', { value: c }, [c === 'custom' ? 'Custom' : BODY_LABELS[c]])), el('option', { value: 'carry', hidden: true }, ['Carried piece'])],
+  );
+  const custom = { ...CUSTOM_DEFAULT };
+  const dims = (['w', 'd', 'h'] as const).map((k) =>
+    lengthField(k === 'w' ? 'W' : k === 'd' ? 'D' : 'H', units, {
+      onCommit: (mm) => {
+        custom[k] = mm;
+        apply();
+      },
+    }),
+  );
+  const customRow = el('div', { class: 'row3' }, dims.map((f) => f.root));
+  const chosen = (): Body => {
+    const c = (select.value === 'carry' ? 'person' : select.value) as BodyChoice;
+    return c === 'custom' ? { key: 'custom', ...custom, label: 'Custom' } : { key: c, ...BODY_PRESETS[c], label: BODY_LABELS[c] };
+  };
+  function apply(): void {
+    dc.get()?.setBody(chosen());
+    update();
+  }
+  select.addEventListener('change', apply);
+
+  // however it loads (this section or the C key), it starts with the chosen body
+  dc.onLoad((d) => {
+    d.setBody(chosen());
+    d.onChange(update);
+    update();
+  });
+  const load = () => dc.load();
+
+  const driveBtn = el('button', { type: 'button', class: 'btn', 'aria-pressed': 'false', title: 'Drive a body-sized car: cursor or W/S/A/D, Esc stops (C)' }, ['Drive (C)']);
+  driveBtn.addEventListener('click', async () => {
+    const d = await load();
+    if (!d.enabled()) measure.clear();
+    d.enable(!d.enabled());
+  });
+  const carryBtn = el('button', { type: 'button', class: 'btn', title: 'Drive the selected piece from the main door' }, ['Carry selected piece']);
+  carryBtn.addEventListener('click', async () => {
+    const id = pointer.selected();
+    if (!id) return;
+    const d = await load();
+    if (d.carry(id)) {
+      measure.clear();
+      d.enable(true);
+    }
+  });
+  const resetBtn = el('button', { type: 'button', class: 'btn', title: 'Back to the start, new run' }, ['Reset']);
+  resetBtn.addEventListener('click', () => dc.get()?.resetRun());
+  const narrowOut = el('output', { class: 'mono hint', 'aria-live': 'polite' });
+
+  const root = section(
+    'Drive',
+    [
+      el('div', { class: 'field' }, [el('label', { for: selId }, ['Body']), select]),
+      customRow,
+      el('div', { class: 'actions' }, [driveBtn, carryBtn, resetBtn]),
+      narrowOut,
+    ],
+    false,
+  );
+
+  function update(): void {
+    const d = dc.get();
+    const b = d?.body() ?? chosen();
+    // carrying shows as such; a carried piece that went away falls back to a preset
+    if (d && b.key !== select.value) select.value = b.key;
+    customRow.hidden = select.value !== 'custom';
+    for (const [i, k] of (['w', 'd', 'h'] as const).entries()) dims[i]!.set(custom[k]);
+    driveBtn.setAttribute('aria-pressed', String(!!d?.enabled()));
+    driveBtn.disabled = viewer.view() === 'walk';
+    carryBtn.disabled = !pointer.selected() || viewer.view() === 'walk';
+    resetBtn.disabled = !d;
+    narrowOut.textContent = narrowestText(d?.narrowest() ?? null, units());
+  }
+  update();
+  return { root, update };
 }
 
 function mountSheet(panel: HTMLElement, handle: HTMLButtonElement): void {
