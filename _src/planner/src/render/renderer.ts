@@ -13,7 +13,7 @@ import {
 import type { Plan } from '../plan/types';
 import { UNIT8 } from '../plan/unit8';
 import { createOrbit, createTop, type View, type ViewControls, type ViewRig } from '../views/views';
-import { createLights, setSunShadows } from './lights';
+import { createLights, setInterior, setSunShadows } from './lights';
 import { planBounds } from './shell';
 import { DPR_CAP, pickTier, type Tier } from './tier';
 
@@ -196,8 +196,10 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
       view = v;
       active = rig;
       active.controls.enabled = true;
-      // wall shadows would paint grey blocks over the floors in the plan view
-      setSunShadows(v !== 'top');
+      // wall shadows would paint grey blocks over the floors in the plan view; in Walk the
+      // ceiling is overhead, so the sun must not cast roofless shadows across the floors
+      setSunShadows(v === 'orbit');
+      setInterior(v === 'walk');
       requestRender();
     },
     camera: () => active.camera,

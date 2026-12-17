@@ -23,7 +23,9 @@ const TOUCH_LOOK = 0.005;
 const PITCH_MAX = (85 * Math.PI) / 180;
 /** Joystick travel radius, CSS px. */
 const STICK_R = 56;
-const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight']);
+/** Arrow keys are aliases for WASD. */
+const ALIAS: Record<string, string> = { ArrowUp: 'KeyW', ArrowLeft: 'KeyA', ArrowDown: 'KeyS', ArrowRight: 'KeyD' };
+const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', ...Object.keys(ALIAS)]);
 
 const isEditable = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
@@ -74,9 +76,10 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
   const keys = new Set<string>();
   const onKeyDown = (ev: KeyboardEvent) => {
     if (!KEYS.has(ev.code) || isEditable(ev.target) || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    keys.add(ev.code);
+    if (ev.code in ALIAS) ev.preventDefault(); // arrows would otherwise scroll the panel
+    keys.add(ALIAS[ev.code] ?? ev.code);
   };
-  const onKeyUp = (ev: KeyboardEvent) => void keys.delete(ev.code);
+  const onKeyUp = (ev: KeyboardEvent) => void keys.delete(ALIAS[ev.code] ?? ev.code);
   const onBlur = () => keys.clear();
 
   // ---- touch: joystick (left half) and look (right half); a mouse click captures the pointer

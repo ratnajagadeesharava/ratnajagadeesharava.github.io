@@ -15,6 +15,13 @@ const SUN_ELEVATION = (52 * Math.PI) / 180;
 const SUN_DISTANCE = 20;
 
 let sun: DirectionalLight | null = null;
+let hemi: HemisphereLight | null = null;
+
+/** Outdoor (Top, Orbit) and indoor (Walk) light. Indoors the ceiling hides the sun, so the room
+ * is lit evenly from all round: a near-white "ground" colour lights the ceiling's underside and
+ * walls read true to their paint. */
+const OUTDOOR = { sky: 0xf4f6ff, ground: 0x8a7f72, hemi: 1.7, sun: 2.6 };
+const INDOOR = { sky: 0xffffff, ground: 0xffffff, hemi: 3.4, sun: 0.6 };
 let center = { x: 0, z: 0 };
 let onChange: () => void = () => {};
 
@@ -26,10 +33,10 @@ export function createLights(scene: Scene, tier: Tier, b: Bounds, changed: () =>
   onChange = changed;
   center = { x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 };
 
-  const hemi = new HemisphereLight(0xf4f6ff, 0x8a7f72, 1.7);
+  hemi = new HemisphereLight(OUTDOOR.sky, OUTDOOR.ground, OUTDOOR.hemi);
   scene.add(hemi);
 
-  sun = new DirectionalLight(0xfff1dc, 2.6);
+  sun = new DirectionalLight(0xfff1dc, OUTDOOR.sun);
   sun.castShadow = true;
   const size = SHADOW_SIZE[tier];
   sun.shadow.mapSize.set(size, size);
@@ -58,6 +65,17 @@ export function setSun(angleDeg: number): void {
   const flat = Math.cos(SUN_ELEVATION) * SUN_DISTANCE;
   sun.position.set(center.x + Math.cos(a) * flat, Math.sin(SUN_ELEVATION) * SUN_DISTANCE, center.z + Math.sin(a) * flat);
   sun.shadow.needsUpdate = true;
+  onChange();
+}
+
+/** Indoor lighting for Walk (even fill, softer sun), or the outdoor lighting for Top and Orbit. */
+export function setInterior(on: boolean): void {
+  if (!sun || !hemi) return;
+  const l = on ? INDOOR : OUTDOOR;
+  hemi.color.setHex(l.sky);
+  hemi.groundColor.setHex(l.ground);
+  hemi.intensity = l.hemi;
+  sun.intensity = l.sun;
   onChange();
 }
 

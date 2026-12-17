@@ -3,7 +3,7 @@ import { defaultLayout } from '../src/layout/defaults';
 import type { Library } from '../src/layout/serialize';
 import { createStore } from '../src/layout/store';
 import { addLayout, cleanName, debounce, deleteLayout, nameTaken, NAME_MAX, nextPlanName, renameLayout, uniqueName } from '../src/ui/layouts';
-import { fileStem } from '../src/io';
+import { fileStem, isPlannerFile, readLayoutFile } from '../src/io';
 import { importLayout, validateLayout } from '../src/layout/serialize';
 
 const lib = (...names: string[]): Library => ({
@@ -122,6 +122,19 @@ describe('import safety', () => {
     expect(importLayout(await exportLayout(l).text())).toEqual(l);
     expect(importLayout('not json')).toBeNull();
     expect(importLayout('[1,2]')).toBeNull();
+  });
+
+  it('only planner files import; other JSON objects are refused', async () => {
+    expect(isPlannerFile({ name: 'x', dependencies: {} })).toBe(false);
+    expect(isPlannerFile({ pieces: [] })).toBe(false);
+    expect(isPlannerFile([1])).toBe(false);
+    expect(isPlannerFile({ version: 1 })).toBe(true);
+    expect(isPlannerFile({ pieces: [], wallColors: {} })).toBe(true);
+    const file = (t: string) => new File([t], 'f.json');
+    expect(await readLayoutFile(file('{"name":"x","dependencies":{}}'))).toBeNull();
+    expect(await readLayoutFile(file('not json'))).toBeNull();
+    const l = { ...defaultLayout('Mine'), sunAngle: 42 };
+    expect(await readLayoutFile(file(JSON.stringify(l)))).toEqual(l);
   });
 
   it('file names are safe', () => {

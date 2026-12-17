@@ -65,6 +65,8 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
         'data-view': v.id,
         title: v.title,
         onclick: async () => {
+          // piece shortcuts are off in Walk; a selection left behind would only confuse
+          if (v.id === 'walk') pointer.select(null);
           await viewer.setView(v.id);
           shell.setCeiling(store.get().ceilingColor, ceilingVisible());
           syncView();

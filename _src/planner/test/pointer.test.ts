@@ -45,6 +45,7 @@ const flush = () => {
 let canvas: FakeCanvas;
 let win: EventTarget;
 let controls: { enabled: boolean };
+let view: 'top' | 'orbit' | 'walk';
 let store: Store;
 let ptr: Pointer;
 const sofa: Piece = {
@@ -67,7 +68,8 @@ beforeEach(() => {
   canvas = new FakeCanvas();
   win = new EventTarget();
   controls = { enabled: true };
-  const viewer = { dom: canvas, camera: () => cam, controls: () => controls, requestRender() {} } as unknown as Viewer;
+  view = 'top';
+  const viewer = { dom: canvas, camera: () => cam, controls: () => controls, view: () => view, requestRender() {} } as unknown as Viewer;
   store = createStore({ ...defaultLayout(), pieces: [sofa] });
   const furniture = { pickPiece: (ev: { clientX: number; clientY: number }) => (Math.abs(ev.clientX - 500) < 100 && Math.abs(ev.clientY - 500) < 45 ? 'sofa' : null) } as Furniture;
   const overlays = { showFit() {}, refreshAll() {} } as unknown as Overlays;
@@ -184,6 +186,23 @@ describe('keys and tools', () => {
     key('Delete');
     key('Backspace');
     expect(store.get().pieces).toHaveLength(1);
+  });
+
+  it('in Walk the piece shortcuts are off, but undo and redo still work', () => {
+    const ctrlKey = (code: string) => win.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { code, key: code, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }));
+    ptr.select('sofa');
+    store.set({ ...store.get(), sunAngle: 10 });
+    view = 'walk';
+    for (const c of ['ArrowUp', 'ArrowRight', 'KeyR', 'Delete', 'Backspace']) key(c);
+    ctrlKey('KeyD');
+    expect(store.get().pieces).toEqual([sofa]);
+    ctrlKey('KeyZ');
+    expect(store.get().sunAngle).not.toBe(10);
+    ctrlKey('KeyY');
+    expect(store.get().sunAngle).toBe(10);
+    view = 'orbit';
+    key('Delete');
+    expect(store.get().pieces).toHaveLength(0);
   });
 
   it('presses are ignored while disabled (another tool owns the canvas)', () => {

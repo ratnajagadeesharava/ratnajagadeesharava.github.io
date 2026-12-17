@@ -237,6 +237,9 @@ export function attachPointer({ viewer, store, world, furniture, overlays, win =
       return;
     }
 
+    // Walk owns the keyboard (WASD and arrows move the walker); only undo and redo stay live
+    if (viewer.view() === 'walk') return;
+
     const p = piece(selected);
     if (!p || dragging) return;
 

@@ -15,7 +15,7 @@ import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 /** World-space AO radius (metres): about a hand's width, right for furniture against walls. */
 const RADIUS = 0.35;
 /** How much of the occlusion is applied (1 = all). */
-const STRENGTH = 0.85;
+const STRENGTH = 0.6;
 
 export interface AO {
   /** Draws the frame with AO; false when this camera is not handled (the caller draws plainly). */

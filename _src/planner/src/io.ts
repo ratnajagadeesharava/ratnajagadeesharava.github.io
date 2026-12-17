@@ -32,12 +32,25 @@ export function downloadLayout(l: Layout): void {
   download(exportLayout(l), `${fileStem(l.name)}.planner.json`);
 }
 
+/**
+ * Does parsed JSON look like a planner layout? importLayout repairs any object, so without
+ * this a stray JSON file (package.json, say) would import as a blank plan.
+ */
+export function isPlannerFile(x: unknown): boolean {
+  if (typeof x !== 'object' || x === null || Array.isArray(x)) return false;
+  const o = x as Record<string, unknown>;
+  const isObj = (v: unknown) => typeof v === 'object' && v !== null && !Array.isArray(v);
+  return o.version === 1 || (Array.isArray(o.pieces) && (isObj(o.wallColors) || isObj(o.floors)));
+}
+
 /** Reads a chosen file; null when it is not a planner layout. */
 export async function readLayoutFile(file: File): Promise<Layout | null> {
   // a layout is a few hundred KB at most; refuse anything absurd before reading it
   if (file.size > 5_000_000) return null;
   try {
-    return importLayout(await file.text());
+    const text = await file.text();
+    if (!isPlannerFile(JSON.parse(text))) return null;
+    return importLayout(text);
   } catch {
     return null;
   }
