@@ -13,13 +13,16 @@
       try { t = localStorage.getItem('theme'); } catch (e) {}
       if (t !== 'light' && t !== 'dark') t = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', t);
+      var m;
+      try { m = localStorage.getItem('planner.mood'); } catch (e) {}
+      document.documentElement.setAttribute('data-mood', m === 'evening' ? 'evening' : 'day');
     })();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <script type="module" crossorigin src="/planner/assets/index-jt0i019F.js"></script>
-  <link rel="stylesheet" crossorigin href="/planner/assets/index-CVVd7y3t.css">
+  <script type="module" crossorigin src="/planner/assets/index-CMf5SV7N.js"></script>
+  <link rel="stylesheet" crossorigin href="/planner/assets/index-DIpbYjaZ.css">
 </head>
 <body>
   <main class="app">

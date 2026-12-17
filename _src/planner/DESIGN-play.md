@@ -1,6 +1,6 @@
 # Flat Planner: play, routes and looks (design)
 
-Status: approved · 2026-12-17
+Status: approved · implemented · 2026-12-17
 Builds on `DESIGN.md`. Everything there still holds unless this file says otherwise.
 
 ## Intent
