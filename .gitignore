@@ -1,3 +1,4 @@
 node_modules/
 _src/planner/reference/
 _src/planner/dist/
+_src/planner/dist-full/

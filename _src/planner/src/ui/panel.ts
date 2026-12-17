@@ -45,6 +45,11 @@ export interface PanelContext {
   drive?: DriveControl;
   /** Builds the Routes section into its body (lazily, the first time the section opens). */
   routes?: (body: HTMLElement) => void;
+  /**
+   * Moving day (only with the complete floor loaded): carries the selected piece from the lift
+   * home, reporting in the Routes section (whose body it is given).
+   */
+  movingDay?: (routesBody: HTMLElement, pieceId: string) => void;
 }
 
 export interface DriveControl {
@@ -169,10 +174,16 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   ]);
 
   // ---- Drive
-  const driveSec = ctx.drive ? mountDrive(ctx.drive, ctx) : null;
+  const routesBody = el('div');
+  const movingDay =
+    ctx.movingDay &&
+    ((id: string) => {
+      if (routesSec) routesSec.open = true;
+      ctx.movingDay!(routesBody, id);
+    });
+  const driveSec = ctx.drive ? mountDrive(ctx.drive, ctx, movingDay) : null;
 
   // ---- Routes: the play chunk fills it in when it first opens
-  const routesBody = el('div');
   const routesSec = ctx.routes && section('Routes', [routesBody], false);
   routesSec?.addEventListener('toggle', () => routesSec.open && ctx.routes!(routesBody));
 
@@ -278,7 +289,7 @@ const CUSTOM_DEFAULT = { w: 600, d: 600, h: 1200 };
  * The Drive section: body (presets or Custom W x D x H), Carry selected piece, Drive (C),
  * the run's narrowest gap, Reset. The drive itself loads on the first Drive or Carry click.
  */
-function mountDrive(dc: DriveControl, ctx: PanelContext): { root: HTMLElement; update(): void } {
+function mountDrive(dc: DriveControl, ctx: PanelContext, movingDay?: (id: string) => void): { root: HTMLElement; update(): void } {
   const { store, pointer, measure, viewer } = ctx;
   const units = () => store.get().units;
   const choices: BodyChoice[] = ['person', 'tray', 'wheelchair', 'vacuum', 'custom'];
@@ -332,6 +343,16 @@ function mountDrive(dc: DriveControl, ctx: PanelContext): { root: HTMLElement; u
       d.enable(true);
     }
   });
+  // only with the complete floor: from the lift, along the corridor, home
+  const movingBtn = movingDay
+    ? el('button', { type: 'button', class: 'btn', title: 'Carry the selected piece from the lift to its spot (footprint and height only)' }, ['Moving day'])
+    : null;
+  movingBtn?.addEventListener('click', () => {
+    const id = pointer.selected();
+    if (!id) return;
+    measure.clear();
+    movingDay!(id);
+  });
   const resetBtn = el('button', { type: 'button', class: 'btn' }, ['Reset']);
   resetBtn.addEventListener('click', () => dc.get()?.resetRun());
   const narrowOut = el('output', { class: 'mono hint', 'aria-live': 'polite' });
@@ -341,7 +362,7 @@ function mountDrive(dc: DriveControl, ctx: PanelContext): { root: HTMLElement; u
     [
       el('div', { class: 'field' }, [el('label', { for: selId }, ['Body']), select]),
       customRow,
-      el('div', { class: 'actions' }, [driveBtn, carryBtn, resetBtn]),
+      el('div', { class: 'actions' }, [driveBtn, carryBtn, ...(movingBtn ? [movingBtn] : []), resetBtn]),
       narrowOut,
     ],
     false,
@@ -358,6 +379,7 @@ function mountDrive(dc: DriveControl, ctx: PanelContext): { root: HTMLElement; u
     const walk = viewer.view() === 'walk';
     driveBtn.disabled = walk;
     carryBtn.disabled = walk || !pointer.selected();
+    if (movingBtn) movingBtn.disabled = carryBtn.disabled;
     resetBtn.disabled = !d;
     narrowOut.textContent = narrowestText(d?.narrowest() ?? null, units());
   }

@@ -11,9 +11,14 @@ import { validateLayout } from '../src/layout/serialize';
 import { GRID_DEBOUNCE } from '../src/play/constants';
 import { createDoorState } from '../src/play/doorState';
 import { createFrontState } from '../src/play/frontState';
-import { createDrive } from '../src/play/drive';
+import { createDrive, presetBody } from '../src/play/drive';
+import type { ContextWorld } from '../src/context/types';
+import { contextWorld, CAR_FLAG, HEIGHT_FLAG } from '../src/context/world';
+import { CONTEXT_FIXTURE } from './fixtures/context-fixture';
 import { handleRouteRequest, type RouteMessage, type RouteReply, type RouteRequest } from '../src/play/route';
 import { createRoutes } from '../src/play/routes';
+import { bodyPoly } from '../src/play/sweep';
+import { pieceFootprints } from '../src/fit/footprint';
 import type { Viewer } from '../src/render/renderer';
 import type { Pointer } from '../src/interact/pointer';
 import { installFakeDom, uninstallFakeDom, type FakeElement } from './fakeDom';
@@ -112,7 +117,7 @@ const box = (o: Partial<Piece>): Piece => ({
   x: 0, z: 0, rot: 0, elevation: 0, locked: false, ...o,
 });
 
-function setup(layout: Partial<Layout> = {}) {
+function setup(layout: Partial<Layout> = {}, context: ContextWorld | null = null) {
   const stub = viewerStub();
   const store = createStore({ ...defaultLayout(), ...layout });
   const doors = createDoorState(UNIT8, stub.viewer);
@@ -124,11 +129,12 @@ function setup(layout: Partial<Layout> = {}) {
   const pointer = { setEnabled: (on: boolean) => (pointerOn = on), selected: () => null, select() {}, onSelect: () => () => {} } as unknown as Pointer;
   const hud = { textContent: '', hidden: true } as unknown as HTMLElement;
   const win = new EventTarget();
-  const drive = createDrive({ viewer: stub.viewer, store, world, pointer, doors, fronts, hud, win });
+  const drive = createDrive({ viewer: stub.viewer, store, world, pointer, doors, fronts, hud, win, context });
   const worker = fakeWorker();
   const panel = document.createElement('div') as unknown as HTMLElement;
-  const routes = createRoutes({ viewer: stub.viewer, store, world, drive, doors, fronts, panel, pointer, win, workerFactory: () => worker as unknown as Worker });
-  return { ...stub, store, doors, drive, worker, routes, panel: panel as unknown as FakeElement, win, pointerOn: () => pointerOn };
+  let made = 0;
+  const routes = createRoutes({ viewer: stub.viewer, store, world, drive, doors, fronts, panel, pointer, win, context, workerFactory: () => (made++, worker as unknown as Worker) });
+  return { ...stub, store, doors, drive, worker, routes, panel: panel as unknown as FakeElement, win, pointerOn: () => pointerOn, made: () => made };
 }
 
 /** Lets the debounce run and the (microtask) replies land. */
@@ -263,6 +269,21 @@ describe('routes', () => {
     expect(s.panel.textContent).toContain("couldn't check");
   });
 
+  it('a worker that fails to load fails what is pending, and the next change makes a new worker', async () => {
+    const s = setup({ routes: [route] });
+    s.worker.postMessage = (req: RouteRequest) => void s.worker.posted.push(req);
+    await settle();
+    expect(s.made()).toBe(1);
+    expect(s.routes.results().get('r1')).toBe('pending');
+    s.worker.onerror?.(new Event('error'));
+    const r = s.routes.results().get('r1');
+    expect(r !== 'pending' && !r?.ok && r?.reason).toBe("Couldn't check");
+    // a later change asks a fresh worker
+    s.store.set({ ...s.store.get(), pieces: [box({ id: 'p', x: 9000, z: 5000 })] });
+    await settle();
+    expect(s.made()).toBe(2);
+  });
+
   it('handleRouteRequest turns an exception into an error reply', () => {
     const reply = handleRouteRequest({ rev: 3, id: 'x', world: null } as unknown as RouteRequest);
     expect(reply.rev).toBe(3);
@@ -326,6 +347,25 @@ describe('routes', () => {
     const out = await run(s, s.routes.play('r1'));
     expect(out).toEqual({ stopped: expect.stringMatching(/can only open 30°/) });
     expect((out as { stopped: string }).stopped).toBe('Master bedroom door can only open 30°');
+    for (let i = 0; i < 5; i++) s.frame();
+    expect(s.holds()).toBe(0);
+  });
+
+  it('an amber route reads "tight turn — may need care", and playing it arrives or stops "Stuck at", never passes through', async () => {
+    const bed1 = centre('bed1');
+    const s = setup({ routes: [{ id: 'a', name: 'Living → Bedroom I', from: LIVING, to: bed1 }] });
+    s.drive.setBody(presetBody('wheelchair'));
+    await settle();
+    const r = s.routes.results().get('a');
+    expect(r !== 'pending' && r?.ok && r.tightTurns.length).toBeGreaterThan(0);
+    expect(s.panel.textContent).toContain('tight turn — may need care');
+    const out = await run(s, s.routes.play('a'));
+    if (out === 'arrived') {
+      const p = s.drive.pose();
+      expect(Math.hypot(p.x - bed1.x, p.z - bed1.z)).toBeLessThan(5);
+    } else expect(out).toEqual({ stopped: expect.stringMatching(/^Stuck at /) });
+    // wherever it ended, it overlaps nothing
+    expect(s.drive.blocked()).toBeNull();
     for (let i = 0; i < 5; i++) s.frame();
     expect(s.holds()).toBe(0);
   });
@@ -395,5 +435,71 @@ describe('route repair', () => {
     expect(r.to.z).toBe(100000);
     expect(r.name.length).toBeLessThanOrEqual(80);
     expect(l.routes.length).toBe(50);
+  });
+});
+
+describe('moving day (fixture shell)', () => {
+  const cw = () => contextWorld(CONTEXT_FIXTURE, UNIT8);
+  const LIFT = { x: -3345, z: 3840 };
+
+  it('carries the piece from the lift car through the main door to its spot, flagging a tall piece first', async () => {
+    const tv = box({ id: 'tv', name: 'Tall shelf', w: 500, d: 400, h: 2200, x: 2000, z: LIVING.z, rot: 30 });
+    const s = setup({ pieces: [tv] }, cw());
+    const p = s.routes.movingDay('tv');
+    // the flags are shown before any driving
+    expect(s.panel.textContent).toContain('Bring it home · Tall shelf');
+    expect(s.panel.textContent).toContain(HEIGHT_FLAG);
+    expect(s.drive.carrying()).toBe('tv');
+    expect(Math.hypot(s.drive.pose().x - LIFT.x, s.drive.pose().z - LIFT.z)).toBeLessThan(1);
+    const out = await run(s, p);
+    expect(out).toBe('arrived');
+    const q = s.drive.pose();
+    expect(Math.hypot(q.x - tv.x, q.z - tv.z)).toBeLessThan(5);
+    // carried long side first, it ends as the piece stands: the same footprint
+    expect([s.drive.body().w, s.drive.body().d]).toEqual([400, 500]);
+    const key = (ps: Vec2[]) => ps.map((c) => `${Math.round(c.x / 10)},${Math.round(c.z / 10)}`).sort();
+    expect(key(bodyPoly(s.drive.body(), q))).toEqual(key(pieceFootprints(tv)[0]!));
+    expect(s.doors.angle('door-main')).toBe(90);
+    expect(s.panel.textContent).toContain('Arrived');
+    for (let i = 0; i < 5; i++) s.frame();
+    expect(s.holds()).toBe(0);
+  });
+
+  it('a piece that fits the lift car in no orientation is flagged and not driven', async () => {
+    const sofa = box({ id: 'sofa', name: 'Sofa', w: 2200, d: 1400, h: 800, x: 2000, z: LIVING.z });
+    const s = setup({ pieces: [sofa] }, cw());
+    const out = await s.routes.movingDay('sofa');
+    expect(out).toEqual({ stopped: CAR_FLAG });
+    expect(s.panel.textContent).toContain(CAR_FLAG);
+    expect(s.drive.enabled()).toBe(false);
+    expect(s.drive.carrying()).toBeNull();
+  });
+
+  it('a sofa fits the car lengthwise but has no room to turn in a 2 m corridor: it says so and is not driven', async () => {
+    const sofa = box({ id: 'sofa', name: 'Sofa', w: 2000, d: 900, h: 850, x: 3000, z: 5800 });
+    const s = setup({ pieces: [sofa] }, cw());
+    const out = await run(s, s.routes.movingDay('sofa'));
+    expect(out).toEqual({ stopped: 'No room to turn out of the lift' });
+    expect(s.drive.body()).toMatchObject({ key: 'carry', w: 900, d: 2000 });
+    expect(s.drive.enabled()).toBe(false);
+    expect(s.panel.textContent).toContain('No room to turn out of the lift');
+  });
+
+  it('a check for an older layout is dropped: a piece moved while checking stops the run', async () => {
+    const tv = box({ id: 'tv', name: 'Shelf', w: 500, d: 400, h: 800, x: 2000, z: LIVING.z });
+    const s = setup({ pieces: [tv] }, cw());
+    s.worker.held = [];
+    const p = s.routes.movingDay('tv');
+    s.store.set({ ...s.store.get(), pieces: [tv, box({ id: 'x', x: 8000, z: 5000 })] });
+    s.worker.release([0]);
+    expect(await p).toEqual({ stopped: 'Stopped: the layout changed while checking' });
+    // the late reply changed nothing
+    expect(s.panel.textContent).toContain('the layout changed');
+    expect(s.drive.enabled()).toBe(false);
+  });
+
+  it('is unavailable without the complete floor', async () => {
+    const s = setup({ pieces: [box({ id: 'tv', x: 2000, z: LIVING.z })] });
+    expect(await s.routes.movingDay('tv')).toEqual({ stopped: 'Needs the complete floor' });
   });
 });

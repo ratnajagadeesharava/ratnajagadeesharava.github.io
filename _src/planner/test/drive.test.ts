@@ -393,6 +393,17 @@ describe('createDrive', () => {
     expect(s.said()).toBe(n + 1);
   });
 
+  it('carry lengthwise makes the body the piece turned a quarter, and follows a resize', () => {
+    const s = setup();
+    expect(s.drive.carry('A', { lengthwise: true })).toBe(true);
+    expect(s.drive.body()).toMatchObject({ key: 'carry', w: 700, d: 800, h: 900 });
+    s.store.set({ ...s.store.get(), pieces: s.store.get().pieces.map((p) => (p.id === 'A' ? { ...p, w: 600 } : p)) });
+    expect(s.drive.body()).toMatchObject({ w: 600, d: 700 });
+    // a plain carry is the piece as it stands
+    s.drive.carry('A');
+    expect(s.drive.body()).toMatchObject({ w: 600, d: 700 });
+  });
+
   it('carry falls back to person when the carried piece goes away', () => {
     const s = setup();
     expect(s.drive.body().key).toBe('person');

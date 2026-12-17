@@ -16,4 +16,6 @@ export interface ContextWorld {
   shell: ContextShell;
   solids: Solid[];
   bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
+  /** No outline test on the full floor: the car may leave the flat through its main door. */
+  outline: null;
 }

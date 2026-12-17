@@ -8,6 +8,7 @@
  */
 import { Plane, Raycaster, Vector2, Vector3 } from 'three/webgpu';
 import type { ContextWorld } from '../context/types';
+import { CAR_FLAG, liftFlags, liftPose } from '../context/world';
 import type { FitWorld } from '../fit/fit';
 import { pointInPolygon } from '../fit/geometry';
 import type { Pointer } from '../interact/pointer';
@@ -33,6 +34,11 @@ export interface Routes {
   cancel(): void;
   results(): Map<string, RouteResult | 'pending'>;
   play(id: string): Promise<PlayResult>;
+  /**
+   * Moving day (complete floor only): carry the piece, start in the first lift car, find
+   * "Bring it home" from there to the piece's spot and drive it. The flags are shown first.
+   */
+  movingDay(pieceId: string): Promise<PlayResult>;
   dispose(): void;
 }
 
@@ -60,6 +66,12 @@ const COULDNT = "Couldn't check";
 /** A press that moves less than this (px) is a click. */
 const CLICK_PX = 5;
 
+/** The worker id of the "Bring it home" check (never a saved route's). */
+const HOME = '#home';
+/** Room (mm) kept around the flat and a check's points on the complete floor's grid. */
+const GRID_PAD = 4000;
+const STALE = 'Stopped: the layout changed while checking';
+
 const key = (r: Route) => `${r.from.x},${r.from.z},${r.to.x},${r.to.z}`;
 
 export function createRoutes(ctx: RoutesContext): Routes {
@@ -68,6 +80,21 @@ export function createRoutes(ctx: RoutesContext): Routes {
   const context = ctx.context ?? null;
   const plan = world.plan;
   const bounds: Bounds = context?.bounds ?? boundsOf(world.outline);
+  const flatBox = boundsOf(world.outline);
+  /**
+   * The grid for a check: on the complete floor, only the flat and the points it joins, with
+   * room around them (a smaller grid can only be more conservative, never less).
+   */
+  const gridBounds = (pts: Vec2[]): Bounds => {
+    if (!context) return bounds;
+    const b = boundsOf([{ x: flatBox.minX, z: flatBox.minZ }, { x: flatBox.maxX, z: flatBox.maxZ }, ...pts]);
+    return {
+      minX: Math.max(bounds.minX, b.minX - GRID_PAD),
+      minZ: Math.max(bounds.minZ, b.minZ - GRID_PAD),
+      maxX: Math.min(bounds.maxX, b.maxX + GRID_PAD),
+      maxZ: Math.min(bounds.maxZ, b.maxZ + GRID_PAD),
+    };
+  };
 
   let rev = 0;
   const results = new Map<string, RouteResult | 'pending'>();
@@ -86,6 +113,18 @@ export function createRoutes(ctx: RoutesContext): Routes {
     return `${b.key}:${b.w}:${b.d}:${b.h}:${drive.carrying() ?? ''}`;
   };
   let lastBody = bodySig();
+  /** Moving day's run: its flags, its check, then its outcome. */
+  let home: {
+    name: string;
+    flags: string[];
+    result: RouteResult | 'pending' | null;
+    out: PlayResult | null;
+    rev: number;
+    /** The result came from a check (it has a real spot to pin), not from giving up. */
+    checked: boolean;
+    /** With the result, or the reason there is none. */
+    resolve: ((r: RouteResult | string) => void) | null;
+  } | null = null;
 
   const view = createRouteView();
   viewer.scene.add(view.root);
@@ -95,9 +134,13 @@ export function createRoutes(ctx: RoutesContext): Routes {
     if (worker) return worker;
     const w = ctx.workerFactory ? ctx.workerFactory() : new Worker(new URL('./route.worker.ts', import.meta.url), { type: 'module' });
     w.onmessage = (e: MessageEvent<RouteMessage>) => receive(e.data);
-    // the worker itself failed (it never loaded): nothing pending will ever come back
+    // the worker itself failed (it never loaded): nothing pending will ever come back, and the
+    // next change makes a new one
     w.onerror = () => {
+      if (worker === w) worker = null;
+      w.terminate?.();
       for (const [id, r] of results) if (r === 'pending') fail(id);
+      homeDone(COULDNT);
       render();
     };
     return (worker = w);
@@ -110,6 +153,11 @@ export function createRoutes(ctx: RoutesContext): Routes {
   }
 
   function receive(m: RouteMessage): void {
+    if (m.id === HOME) {
+      // only the check for this very run and revision counts
+      if (home?.result === 'pending' && m.rev === home.rev) homeDone('error' in m ? COULDNT : m.result);
+      return;
+    }
     // an older layout, body or route list: never shown
     if (m.rev !== rev || !m.id || results.get(m.id) !== 'pending') return;
     if ('error' in m) fail(m.id);
@@ -123,6 +171,8 @@ export function createRoutes(ctx: RoutesContext): Routes {
    */
   function changed(all: boolean): void {
     rev++;
+    // a "Bring it home" check for an older layout or body is never shown
+    if (home?.result === 'pending' && home.rev >= 0 && home.rev !== rev) homeDone(STALE);
     const rs = store.get().routes;
     const ids = new Set(rs.map((r) => r.id));
     for (const id of [...results.keys()]) if (!ids.has(id)) results.delete(id);
@@ -145,10 +195,10 @@ export function createRoutes(ctx: RoutesContext): Routes {
     const body = drive.body();
     const carried = drive.carrying() ?? undefined;
     // every door open (no leaves) and every front closed (no front zones)
-    const w = driveWorld(world, l.pieces, context?.solids ?? [], { exclude: carried, outline: context ? null : undefined });
+    const w = driveWorld(world, l.pieces, context?.solids ?? [], { exclude: carried, outline: context ? context.outline : undefined });
     for (const r of l.routes) {
       if (results.get(r.id) !== 'pending') continue;
-      const req: RouteRequest = { rev, id: r.id, world: w, band: [0, body.h], bounds, from: r.from, to: r.to, body: { ...body } };
+      const req: RouteRequest = { rev, id: r.id, world: w, band: [0, body.h], bounds: gridBounds([r.from, r.to]), from: r.from, to: r.to, body: { ...body } };
       try {
         getWorker().postMessage(req);
       } catch {
@@ -156,6 +206,74 @@ export function createRoutes(ctx: RoutesContext): Routes {
       }
     }
     render();
+  }
+
+  /** The "Bring it home" check is over: a result, or the reason there is none. */
+  function homeDone(r: RouteResult | string): void {
+    if (!home || home.result !== 'pending') return;
+    home.result = typeof r === 'string' ? { ok: false, blockAt: { x: 0, z: 0 }, reason: r } : r;
+    home.checked = typeof r !== 'string';
+    const done = home.resolve;
+    home.resolve = null;
+    done?.(r);
+  }
+
+  async function movingDay(pieceId: string): Promise<PlayResult> {
+    // a run still checking gives up
+    homeDone(STALE);
+    const p = store.get().pieces.find((q) => q.id === pieceId);
+    const lift = context?.shell.lifts[0];
+    if (!p || !context || !lift) return { stopped: !p ? 'Select a piece first' : 'Needs the complete floor' };
+    cancel();
+    const me: NonNullable<typeof home> = { name: p.name, flags: liftFlags(p), result: null, out: null, rev: -1, checked: false, resolve: null };
+    home = me;
+    const end = (out: PlayResult): PlayResult => {
+      me.out = out;
+      render();
+      return out;
+    };
+    if (me.flags.includes(CAR_FLAG)) return end({ stopped: CAR_FLAG });
+    // carried long side first, as through a door (its body is then the piece turned a quarter)
+    const lengthwise = p.w > p.d;
+    if (!drive.carry(pieceId, { lengthwise })) return end({ stopped: 'Select a piece first' });
+    const body = drive.body();
+    const start = liftPose(lift, body);
+    if (!start) return end({ stopped: CAR_FLAG });
+    drive.place(start);
+    // straight out through the lift door, unless it fits the car only turned (then it turns there)
+    const r = (start.yaw * Math.PI) / 180;
+    const mid = { x: (lift.door.a.x + lift.door.b.x) / 2, z: (lift.door.a.z + lift.door.b.z) / 2 };
+    const facing = Math.abs(-Math.sin(r) * (mid.x - start.x) + Math.cos(r) * (mid.z - start.z)) > 1;
+    // carrying changed the body (a new revision): this check belongs to it
+    me.rev = rev;
+    me.result = 'pending';
+    render();
+    const l = store.get();
+    const w = driveWorld(world, l.pieces, context.solids, { exclude: pieceId, outline: context.outline });
+    const req: RouteRequest = {
+      rev,
+      id: HOME,
+      world: w,
+      band: [0, body.h],
+      bounds: gridBounds([...lift.car, { x: p.x, z: p.z }]),
+      from: { x: start.x, z: start.z },
+      to: { x: p.x, z: p.z },
+      body: { ...body },
+      home: { door: facing ? mid : null, liftYaw: start.yaw, rot: lengthwise ? p.rot + 90 : p.rot },
+    };
+    const res = await new Promise<RouteResult | string>((resolve) => {
+      me.resolve = resolve;
+      try {
+        getWorker().postMessage(req);
+      } catch {
+        homeDone(COULDNT);
+      }
+    });
+    if (home !== me) return { stopped: 'Stopped' };
+    if (typeof res === 'string') return end({ stopped: res });
+    if (!res.ok) return end({ stopped: res.reason });
+    render();
+    return end(await drive.play(res.path));
   }
 
   // ---- picking a new route's two points
@@ -230,7 +348,28 @@ export function createRoutes(ctx: RoutesContext): Routes {
   newBtn.addEventListener('click', () => (picking ? cancel() : startNew()));
   const hint = el('p', { class: 'hint', 'aria-live': 'polite' });
   const list = el('ul', { class: 'routes' });
-  panel.replaceChildren(el('div', { class: 'actions' }, [newBtn]), hint, list);
+  const homeBox = el('div', { class: 'route home', 'aria-live': 'polite' });
+  homeBox.hidden = true;
+  panel.replaceChildren(el('div', { class: 'actions' }, [newBtn]), hint, homeBox, list);
+
+  function homeRow(): void {
+    homeBox.hidden = !home;
+    if (!home) return homeBox.replaceChildren();
+    const f = (mm: number) => formatLength(mm, store.get().units);
+    const res = home.result;
+    let text = 'Not driven';
+    if (res === 'pending') text = 'Checking';
+    else if (res && res.ok) text = `${res.tightTurns.length ? 'tight turn — may need care · ' : ''}${f(res.lengthMm)} · Route narrowest ${f(res.narrowestMm)} between ${res.between[0]} and ${res.between[1]}`;
+    else if (res) text = res.reason;
+    const out = home.out;
+    const outcome = !out ? (res && res !== 'pending' && res.ok ? 'Playing' : null) : out === 'arrived' ? 'Arrived' : out.stopped;
+    homeBox.replaceChildren(
+      el('div', { class: 'route-head' }, [el('strong', {}, [`Bring it home · ${home.name}`])]),
+      ...home.flags.map((t) => el('div', { class: 'hint route-flag' }, [`⚠ ${t}`])),
+      el('div', { class: 'hint mono' }, [text]),
+      ...(outcome ? [el('div', { class: 'hint mono' }, [outcome])] : []),
+    );
+  }
 
   function setRoutes(rs: Route[]): void {
     store.set({ ...store.get(), routes: rs });
@@ -252,7 +391,7 @@ export function createRoutes(ctx: RoutesContext): Routes {
         note = 'may fit if turned carefully — try driving it';
       } else {
         const tight = res.tightTurns.length > 0;
-        [mark, cls] = tight ? ['tight turn', 'route-tight'] : ['✓', 'route-ok'];
+        [mark, cls] = tight ? ['tight turn — may need care', 'route-tight'] : ['✓', 'route-ok'];
         text = `${f(res.lengthMm)} · Route narrowest ${f(res.narrowestMm)} between ${res.between[0]} and ${res.between[1]}`;
       }
     }
@@ -312,7 +451,9 @@ export function createRoutes(ctx: RoutesContext): Routes {
     hint.textContent = picking ? (picking.from ? 'Click the end on the floor (Esc cancels)' : 'Click the start on the floor (Esc cancels)') : rs.length ? '' : 'No routes yet';
     // moving a focused name field would blur it (and commit it) mid-typing: the list waits
     if (!renaming || !isFocused(renaming.input)) list.replaceChildren(...rs.map(row));
+    homeRow();
     const shown: RouteResult[] = [];
+    if (home?.checked && home.result && home.result !== 'pending') shown.push(home.result);
     for (const r of rs) {
       const res = results.get(r.id);
       if (res && res !== 'pending' && !errors.has(r.id)) shown.push(res);
@@ -347,6 +488,7 @@ export function createRoutes(ctx: RoutesContext): Routes {
   const api: Routes = {
     startNew,
     cancel,
+    movingDay,
     results: () => new Map(store.get().routes.filter((r) => results.has(r.id)).map((r) => [r.id, results.get(r.id)!])),
     async play(id) {
       const res = results.get(id);
@@ -363,6 +505,8 @@ export function createRoutes(ctx: RoutesContext): Routes {
     },
     dispose() {
       cancel();
+      homeDone('Stopped');
+      home = null;
       if (played && !played.out) drive.enable(false);
       if (timer !== null) clearTimeout(timer);
       timer = null;

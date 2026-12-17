@@ -24,6 +24,7 @@ import { doorHinge } from './fit/fronts';
 import type { DriveControl, MoodControl } from './ui/panel';
 import type { Drive } from './play/drive';
 import type { Routes } from './play/routes';
+import type { ContextWorld } from './context/types';
 
 /** Typing in a form field must not switch looks or doors. */
 function isEditable(t: EventTarget | null): boolean {
@@ -78,6 +79,27 @@ async function main(): Promise<void> {
   setSun(store.get().sunAngle);
 
   const world = buildFitWorld(UNIT8);
+
+  // ---- the complete floor: local builds only (mode "full"); the public build drops this branch
+  let context: ContextWorld | null = null;
+  if (import.meta.env.MODE === 'full') {
+    try {
+      const [{ loadContext }, { contextWorld }, { buildContextShell }] = await Promise.all([
+        import('./context/load'),
+        import('./context/world'),
+        import('./context/shell'),
+      ]);
+      const s = await loadContext();
+      if (s) {
+        context = contextWorld(s, UNIT8);
+        viewer.scene.add(buildContextShell(s).root);
+        // the real shell replaces the neighbouring footprints
+        shell.setContextVisible(false);
+      }
+    } catch (err) {
+      console.error('planner: the complete floor did not load', err);
+    }
+  }
   const furniture = createFurniture(viewer);
 
   // ---- looks: Day / Evening (kept apart from layouts, not part of undo)
@@ -170,7 +192,7 @@ async function main(): Promise<void> {
     get: () => drive,
     load: () =>
       (driveLoading ??= import('./play/drive').then((m) => {
-        const d = m.createDrive({ viewer, store, world, pointer, doors, fronts, hud: driveHud, announce: driveSay, context: null });
+        const d = m.createDrive({ viewer, store, world, pointer, doors, fronts, hud: driveHud, announce: driveSay, context });
         drive = d;
         driveLoaded.forEach((f) => f(d));
         return d;
@@ -183,13 +205,28 @@ async function main(): Promise<void> {
   let routesLoading: Promise<Routes> | null = null;
   const loadRoutes = (body: HTMLElement) =>
     (routesLoading ??= Promise.all([driveControl.load(), import('./play/routes')]).then(
-      ([d, m]) => (routes = m.createRoutes({ viewer, store, world, drive: d, doors, fronts, panel: body, pointer, beforePick: measure.clear, context: null })),
+      ([d, m]) => (routes = m.createRoutes({ viewer, store, world, drive: d, doors, fronts, panel: body, pointer, beforePick: measure.clear, context })),
     ));
+  /** Opens (builds) the Routes section; a failed load says so there and can be tried again. */
+  const openRoutes = (body: HTMLElement): Promise<Routes | null> =>
+    loadRoutes(body).catch((err: unknown) => {
+      console.error('planner: routes did not load', err);
+      routesLoading = null;
+      const msg = document.createElement('p');
+      msg.className = 'hint';
+      msg.textContent = "Routes couldn't load. Close and reopen this section to try again.";
+      body.replaceChildren(msg);
+      return null;
+    });
+  const movingDay = context
+    ? (body: HTMLElement, id: string) =>
+        void openRoutes(body).then((r) => r?.movingDay(id).catch((err: unknown) => console.error('planner: moving day failed', err)))
+    : undefined;
 
   const picker = attachWallPicker(viewer, shell, furniture, measure);
   const panel = document.getElementById('panel');
   const layouts = mountLayouts({ viewer, store, storage, library: lib, bannerHost: stage });
-  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts, drive: driveControl, routes: (b) => void loadRoutes(b) });
+  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts, drive: driveControl, routes: (b) => void openRoutes(b), movingDay });
   viewer.requestRender();
 
   // N switches Day / Evening; in Walk, E opens or closes the door ahead
@@ -258,6 +295,7 @@ async function main(): Promise<void> {
       get routes() {
         return routes;
       },
+      context,
     };
     console.info(`planner: ${viewer.isWebGPU ? 'WebGPU' : 'WebGL2'} backend, ${viewer.tier} tier`);
   }

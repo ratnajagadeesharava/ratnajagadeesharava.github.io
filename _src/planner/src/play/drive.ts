@@ -41,8 +41,12 @@ export interface Drive {
   enabled(): boolean;
   setBody(b: Body): void;
   body(): Body;
-  /** Carry a piece: the body becomes its W x D x H (band [0, h]) and it leaves the solids. False if there is no such piece. */
-  carry(id: string | null): boolean;
+  /**
+   * Carry a piece: the body becomes its W x D x H (band [0, h]) and it leaves the solids. False
+   * if there is no such piece. `lengthwise` carries it long side first (body W x D = its short x
+   * long side), as through a door.
+   */
+  carry(id: string | null, opts?: { lengthwise?: boolean }): boolean;
   pose(): Pose;
   narrowest(): Narrowest | null;
   /** The solid the car overlaps where it stands (it was placed where it does not fit), or null. */
@@ -288,6 +292,9 @@ export function createDrive(ctx: DriveContext): Drive {
   let on = false;
   let body: Body = presetBody('person');
   let carryId: string | null = null;
+  let carryLong = false;
+  /** The carried piece's body footprint. */
+  const carrySize = (p: Piece) => (carryLong ? { w: Math.min(p.w, p.d), d: Math.max(p.w, p.d) } : { w: p.w, d: p.d });
   let narrow: Narrowest | null = null;
   let target: Pose | null = null;
   const keys = new Set<string>();
@@ -324,7 +331,7 @@ export function createDrive(ctx: DriveContext): Drive {
     if (!dw || sig !== doorSig) {
       doorSig = sig;
       const extra = [...doors.leaves(plan), ...openFrontSolids(world, store.get().pieces, fronts.openIds(), carryId), ...(context?.solids ?? [])];
-      dw = driveWorld(world, store.get().pieces, extra, { exclude: carryId ?? undefined, outline: context ? null : undefined });
+      dw = driveWorld(world, store.get().pieces, extra, { exclude: carryId ?? undefined, outline: context ? context.outline : undefined });
     }
     return dw;
   }
@@ -581,8 +588,8 @@ export function createDrive(ctx: DriveContext): Drive {
         const p = l.pieces.find((q) => q.id === carryId);
         // the carried piece was deleted, undone away or its layout switched out
         if (!p) setBody(presetBody('person'));
-        else if (p.w !== body.w || p.d !== body.d || p.h !== body.h) {
-          body = { ...body, w: p.w, d: p.d, h: p.h };
+        else if (carrySize(p).w !== body.w || carrySize(p).d !== body.d || p.h !== body.h) {
+          body = { ...body, ...carrySize(p), h: p.h };
           car.setBody(body);
         }
       }
@@ -692,7 +699,7 @@ export function createDrive(ctx: DriveContext): Drive {
     enabled: () => on,
     setBody,
     body: () => body,
-    carry(id) {
+    carry(id, opts) {
       if (!id) {
         if (carryId) setBody(presetBody('person'));
         return false;
@@ -700,7 +707,8 @@ export function createDrive(ctx: DriveContext): Drive {
       const p = store.get().pieces.find((q) => q.id === id);
       if (!p) return false;
       carryId = id;
-      setBody({ key: 'carry', w: p.w, d: p.d, h: p.h, label: p.name });
+      carryLong = !!opts?.lengthwise;
+      setBody({ key: 'carry', ...carrySize(p), h: p.h, label: p.name });
       resetRun();
       return true;
     },

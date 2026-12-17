@@ -1,5 +1,5 @@
 import type { Vec2 } from '../plan/types';
-import type { Body, DriveWorld } from './sweep';
+import { collides, moveBody, type Body, type DriveWorld, type Pose } from './sweep';
 import { OUTSIDE_NAME, rasterize, type Bounds, type Grid } from './grid';
 import { edt } from './edt';
 
@@ -17,6 +17,14 @@ export type RouteRequest = {
   from: Vec2;
   to: Vec2;
   body: Body;
+  /**
+   * Moving day's "Bring it home": `from` is the lift car centre and `to` the piece's spot.
+   * The body drives straight out of the lift (facing `liftYaw`, through the lift door's middle
+   * `door`) until it has room to turn, is routed to a point in front of or behind the spot,
+   * and drives straight in, ending with the footprint of a body at yaw `rot` there. With
+   * `door` null it has to turn where it starts.
+   */
+  home?: { door: Vec2 | null; liftYaw: number; rot: number };
 };
 export type RouteReply = { rev: number; id?: string; result: RouteResult };
 /** What the worker posts back: a result, or the error a check threw. */
@@ -90,7 +98,16 @@ class Heap {
  *   their cell's centre, so the body can turn on the spot there and its ends fit.
  * - Inner vertices are cell centres; one with clearance under half the diagonal is a tight turn.
  */
-export function findRoute(g: Grid, names: string[], d: ReturnType<typeof edt>, from: Vec2, to: Vec2, body: Body): RouteResult {
+export function findRoute(
+  g: Grid,
+  names: string[],
+  d: ReturnType<typeof edt>,
+  from: Vec2,
+  to: Vec2,
+  body: Body,
+  /** The end only has to be passable: the turn there is a tight turn (Bring it home's last one). */
+  opts: { looseEnd?: boolean } = {},
+): RouteResult {
   const { x0, z0, cell, nx, nz, owner } = g;
   const { dist } = d;
   const n = nx * nz;
@@ -118,7 +135,7 @@ export function findRoute(g: Grid, names: string[], d: ReturnType<typeof edt>, f
   const s = cellAt(from.x, from.z);
   const t = cellAt(to.x, to.z);
   if (!endOk(from, s)) return fail({ ...from });
-  const goalOk = endOk(to, t);
+  const goalOk = opts.looseEnd ? t >= 0 && pass[t] === 1 : endOk(to, t);
 
   // ---- A* over 8 neighbours, octile cost, no corner cutting ----
   const gCost = new Float64Array(n).fill(Infinity);
@@ -231,7 +248,7 @@ export function findRoute(g: Grid, names: string[], d: ReturnType<typeof edt>, f
     return OUTSIDE_NAME;
   };
   const between: [string, string] = [side(-dir.z, dir.x), side(dir.z, -dir.x)];
-  const tightTurns = path.slice(1, -1).filter((p) => clear(cellAt(p.x, p.z)) < R);
+  const tightTurns = path.slice(1, opts.looseEnd ? path.length : -1).filter((p) => clear(cellAt(p.x, p.z)) < R + (opts.looseEnd ? cell : 0));
   return { ok: true, path, lengthMm, narrowestMm: 2 * minClear, at, between, tightTurns };
 }
 
@@ -241,10 +258,69 @@ export function solveRoute(req: RouteRequest): RouteReply {
   return { rev: req.rev, id: req.id, result: findRoute(grid, names, edt(grid), req.from, req.to, req.body) };
 }
 
+/** Extra reach (mm, beyond half the body's diagonal) of the points tried in front of and behind the spot. */
+const HOME_REACH = [50, 500, 1000];
+/** How far past the lift door (mm, beyond what turning needs) a turning point is looked for, and in what steps. */
+const EXIT_REACH = 3000;
+const EXIT_STEP = 100;
+
+/** The body drives from p straight to q, facing p.yaw, without touching anything (the exact sweep). */
+function straight(body: Body, p: Pose, q: Vec2, w: DriveWorld): boolean {
+  if (collides(body, p, w)) return false;
+  return moveBody(body, p, { x: q.x, z: q.z, yaw: p.yaw }, w).hit === null;
+}
+
+/** "Bring it home" (see RouteRequest.home): the grid route in the middle, exact sweeps at both ends. */
+export function solveHome(req: RouteRequest & { home: NonNullable<RouteRequest['home']> }): RouteReply {
+  const { grid, names } = rasterize(req.world, req.band, req.bounds);
+  const d = edt(grid);
+  const { body, world, from, to } = req;
+  const { door, liftYaw, rot } = req.home;
+  const reply = (result: RouteResult): RouteReply => ({ rev: req.rev, id: req.id, result });
+  const R = Math.hypot(body.w, body.d) / 2;
+  const r = (rot * Math.PI) / 180;
+  const front = { x: -Math.sin(r), z: Math.cos(r) };
+  // a point needs room to turn on the spot there; skip the hopeless ones before routing
+  const roomy = (p: Vec2) => {
+    const ix = Math.floor((p.x - grid.x0) / grid.cell);
+    const iz = Math.floor((p.z - grid.z0) / grid.cell);
+    if (ix < 0 || iz < 0 || ix >= grid.nx || iz >= grid.nz) return false;
+    const i = iz * grid.nx + ix;
+    return grid.owner[i]! < 0 && d.dist[i]! - grid.cell * Math.SQRT1_2 >= R + grid.cell;
+  };
+  // out of the lift, straight, to the first point past its door with room to turn
+  let exit: Vec2 | null = door ? null : { ...from };
+  if (door) {
+    const y = (liftYaw * Math.PI) / 180;
+    const fwd = { x: -Math.sin(y), z: Math.cos(y) };
+    const lift = { x: from.x, z: from.z, yaw: liftYaw };
+    for (let k = Math.max(body.d / 2, R + grid.cell); k <= R + EXIT_REACH && !exit; k += EXIT_STEP) {
+      const p = { x: door.x + fwd.x * k, z: door.z + fwd.z * k };
+      if (roomy(p) && straight(body, lift, p, world)) exit = p;
+    }
+    if (!exit) return reply({ ok: false, blockAt: { ...door }, reason: 'No room to turn out of the lift' });
+  }
+  const out = Math.hypot(exit!.x - from.x, exit!.z - from.z);
+  let first: RouteResult | null = null;
+  for (const extra of HOME_REACH)
+    for (const side of [1, -1]) {
+      const k = R + extra;
+      const a = { x: to.x + front.x * side * k, z: to.z + front.z * side * k };
+      // driving in from the front faces backwards: the same footprint as the piece. The turn at
+      // the start of that run may be tight (the live sweep decides when it is driven).
+      if (!straight(body, { x: a.x, z: a.z, yaw: side === 1 ? rot + 180 : rot }, to, world)) continue;
+      const mid = findRoute(grid, names, d, exit!, a, body, { looseEnd: true });
+      first ??= mid;
+      if (!mid.ok) continue;
+      return reply({ ...mid, path: [{ ...from }, ...mid.path, { ...to }], lengthMm: out + mid.lengthMm + k });
+    }
+  return reply(first ?? { ok: false, blockAt: { ...to }, reason: NO_FIT });
+}
+
 /** solveRoute, but an exception becomes an error reply (the caller must never wait forever). */
 export function handleRouteRequest(req: RouteRequest): RouteMessage {
   try {
-    return solveRoute(req);
+    return req.home ? solveHome(req as Parameters<typeof solveHome>[0]) : solveRoute(req);
   } catch (err) {
     return { rev: req?.rev ?? -1, id: req?.id, error: String(err) };
   }
