@@ -57,7 +57,7 @@ async function main(): Promise<void> {
   }
 
   const store = createStore(defaultLayout());
-  const shell = buildShell(UNIT8, store.get());
+  const shell = buildShell(UNIT8, store.get(), viewer.requestRender);
   viewer.scene.add(shell.root);
   setSun(store.get().sunAngle);
 

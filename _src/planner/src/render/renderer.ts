@@ -14,7 +14,7 @@ import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Plan } from '../plan/types';
 import { UNIT8 } from '../plan/unit8';
 import { createOrbit, createTop, type View, type ViewRig } from '../views/views';
-import { createLights } from './lights';
+import { createLights, setSunShadows } from './lights';
 import { planBounds } from './shell';
 import { DPR_CAP, pickTier, type Tier } from './tier';
 
@@ -158,6 +158,8 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
       view = v;
       active = rigs[v];
       active.controls.enabled = true;
+      // wall shadows would paint grey blocks over the floors in the plan view
+      setSunShadows(v !== 'top');
       requestRender();
     },
     camera: () => active.camera,

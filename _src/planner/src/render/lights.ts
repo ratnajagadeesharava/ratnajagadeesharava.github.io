@@ -60,3 +60,10 @@ export function setSun(angleDeg: number): void {
   sun.shadow.needsUpdate = true;
   onChange();
 }
+
+/** Sun shadows on or off (off in Top view, where wall shadows would hide the floors). */
+export function setSunShadows(on: boolean): void {
+  if (!sun || sun.castShadow === on) return;
+  sun.castShadow = on;
+  onChange();
+}

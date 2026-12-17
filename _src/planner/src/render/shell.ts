@@ -4,7 +4,7 @@
  * the ceiling, fixed obstacles, slabs and the neighbouring context massing.
  *
  * World units are metres: world x = plan x, world z = plan z, y up.
- * Setters only change GPU data; the caller asks the viewer for a new frame.
+ * Setters change GPU data and then call buildShell's onChange (the viewer's requestRender).
  */
 import {
   BufferAttribute,
@@ -21,6 +21,7 @@ import {
 } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { flatOutline, pointInPolygon, wallFaces } from '../plan/derive';
+import { wallSpans } from '../plan/wallSpans';
 import type { FloorFinish, Plan, RoomId, Vec2, Wall } from '../plan/types';
 import { DEFAULT_WALL, FLOOR_TINT } from '../layout/defaults';
 import type { Layout } from '../layout/types';
@@ -157,28 +158,31 @@ function buildWalls(plan: Plan, layout: Layout) {
   const faceIds = faces.map((f) => f.id);
   const ranges = new Map<string, { start: number; count: number }>();
 
-  for (const w of plan.walls) {
+  const spans = wallSpans(plan);
+  plan.walls.forEach((w, wi) => {
     const f = wallFrame(w);
+    // faces run from S0 to S1 so junctions close without overlaps (see wallSpans)
+    const { s0: S0, s1: S1, cap0, cap1 } = spans[wi]!;
     const h = w.thickness / 2;
     const H = w.height;
     const ops = plan.openings
       .filter((o) => o.wallId === w.id)
       .map((o) => ({
         kind: o.kind,
-        s0: Math.max(0, o.offset - o.width / 2),
-        s1: Math.min(f.len, o.offset + o.width / 2),
+        s0: Math.max(S0, o.offset - o.width / 2),
+        s1: Math.min(S1, o.offset + o.width / 2),
         y0: Math.max(0, o.sill),
         y1: Math.min(H, o.sill + o.height),
       }))
       .sort((p, q) => p.s0 - q.s0);
 
     // ---- the two paintable faces: outline with door notches, window holes
-    const outline: Vector2[] = [new Vector2(0, 0)];
+    const outline: Vector2[] = [new Vector2(S0, 0)];
     for (const o of ops) {
       if (o.y0 > 0) continue;
       outline.push(new Vector2(o.s0, 0), new Vector2(o.s0, o.y1), new Vector2(o.s1, o.y1), new Vector2(o.s1, 0));
     }
-    outline.push(new Vector2(f.len, 0), new Vector2(f.len, H), new Vector2(0, H));
+    outline.push(new Vector2(S1, 0), new Vector2(S1, H), new Vector2(S0, H));
     const shape = new Shape(outline);
     for (const o of ops) {
       if (o.y0 <= 0) continue;
@@ -220,11 +224,11 @@ function buildWalls(plan: Plan, layout: Layout) {
       }
     }
 
-    // ---- end caps and the top cap
-    b.quad(f.at(0, -h, 0), f.at(0, h, 0), f.at(0, h, H), f.at(0, -h, H), nuNeg, DEFAULT_WALL);
-    b.quad(f.at(f.len, -h, 0), f.at(f.len, h, 0), f.at(f.len, h, H), f.at(f.len, -h, H), nu, DEFAULT_WALL);
-    b.quad(f.at(0, -h, H), f.at(f.len, -h, H), f.at(f.len, h, H), f.at(0, h, H), [0, 1, 0], CAP);
-  }
+    // ---- end caps (free ends and outer corners only) and the top cap
+    if (cap0) b.quad(f.at(S0, -h, 0), f.at(S0, h, 0), f.at(S0, h, H), f.at(S0, -h, H), nuNeg, DEFAULT_WALL);
+    if (cap1) b.quad(f.at(S1, -h, 0), f.at(S1, h, 0), f.at(S1, h, H), f.at(S1, -h, H), nu, DEFAULT_WALL);
+    b.quad(f.at(S0, -h, H), f.at(S1, -h, H), f.at(S1, h, H), f.at(S0, h, H), [0, 1, 0], CAP);
+  });
 
   const walls = new Mesh(b.geometry(), new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 }));
   walls.name = 'walls';
@@ -249,7 +253,8 @@ function buildWalls(plan: Plan, layout: Layout) {
   return { walls, glassMesh, ranges, faceIds, triFace: Int32Array.from(b.tri) };
 }
 
-export function buildShell(plan: Plan, layout: Layout): Shell {
+/** onChange runs after every setter, so the caller can request a frame. */
+export function buildShell(plan: Plan, layout: Layout, onChange: () => void = () => {}): Shell {
   const root = new Group();
   root.name = 'shell';
 
@@ -336,24 +341,26 @@ export function buildShell(plan: Plan, layout: Layout): Shell {
         arr[v * 3 + 1] = tmp.g;
         arr[v * 3 + 2] = tmp.b;
       }
-      colorAttr.clearUpdateRanges();
       colorAttr.addUpdateRange(r.start * 3, r.count * 3);
       colorAttr.needsUpdate = true;
+      onChange();
     },
     setCeiling(hex, visible) {
       ceilingMat.color.set(hex);
       ceiling.visible = visible;
+      onChange();
     },
     setFloor(room, finish, tint) {
       const m = floors.get(room);
       if (!m) return;
       if (floorFinishOf(m.material) === finish) {
         setFloorTint(m.material, tint);
-        return;
+      } else {
+        const old = m.material;
+        m.material = floorMaterial(finish, tint);
+        old.dispose();
       }
-      const old = m.material;
-      m.material = floorMaterial(finish, tint);
-      old.dispose();
+      onChange();
     },
     roomAt(p) {
       return plan.rooms.find((r) => pointInPolygon(p, r.poly))?.id ?? null;
