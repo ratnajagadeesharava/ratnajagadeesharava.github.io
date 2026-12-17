@@ -74,7 +74,7 @@ React and React Three Fiber are excluded because they add weight with no benefit
 - Window and door positions follow the drawing.
 - **Geometry is fixed to the brochure (owner's decision).** The plan data is a constant and is not editable in the app. Because brochure sizes are rounded, fit checks show three states:
   - **red:** overlaps something
-  - **amber, "tight":** any clearance under 75 mm (3"), with the note "brochure sizes may be off by ~3""
+  - **amber, "tight":** any clearance under 75 mm (3"), with the note "plan sizes may be off by ~3""
   - **normal:** neither
 - **Fixed obstacles (builder-check call):** things the builder installs count in fit checks and dimension lines, exactly like walls:
   - kitchen counter (L, 600 deep, 850 high) and utility sink

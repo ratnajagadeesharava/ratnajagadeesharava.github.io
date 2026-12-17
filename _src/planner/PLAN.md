@@ -326,7 +326,7 @@ interface Piece { id: string; name: string; shape: Shape; w: number; d: number; 
 
 **Outline colours:**
 - `ok`: `--accent` `#6366f1`
-- `tight`: `#fbbf24`, with the note "Tight: brochure sizes may be off by ~3″"
+- `tight`: `#fbbf24`, with the note "Tight: plan sizes may be off by ~3″"
 - `hit`: `#f87171`, showing the `reason`
 
 **Floor markers:** door swing arcs are drawn on the floor as thin lines at all times.
