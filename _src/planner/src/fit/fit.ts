@@ -28,6 +28,9 @@ const WALL_TOP = 1e9;
 const CIRCUM = Math.cos(Math.PI / CIRCLE_SEGMENTS);
 /** Zero-height things (floor zones, rugs) occupy this much height. */
 const THIN = 1;
+/** Pieces this low (rugs, mats) are floor coverings: furniture stands on them. */
+export const FLOOR_COVERING_MAX_H = 10;
+const isCovering = (q: Piece) => q.h <= FLOOR_COVERING_MAX_H;
 
 export function buildFitWorld(plan: Plan): FitWorld {
   return {
@@ -128,7 +131,7 @@ export function checkPiece(
   for (const o of world.obstacles)
     solids.push({ name: OBSTACLE_NAME[o.kind], kind: 'obstacle', solid: { polys: [o.poly], lo: 0, hi: Math.max(o.height, THIN) } });
   for (const q of others) {
-    if (q.id === p.id) continue;
+    if (q.id === p.id || isCovering(q) || isCovering(p)) continue;
     solids.push({ name: q.name, kind: 'piece', solid: { polys: pieceFootprints(q), lo: q.elevation, hi: q.elevation + Math.max(q.h, THIN) } });
   }
   const hits = (s: Solid) => rangesOverlap(lo, hi, s.lo, s.hi) && feet.some((f) => s.polys.some((sp) => convexOverlap(f, sp)));

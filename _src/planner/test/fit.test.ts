@@ -138,4 +138,26 @@ describe('fit engine', () => {
     expect(r.reason).not.toBe('outside the flat');
     expect(r.state).not.toBe('hit');
   });
+
+  describe('floor coverings', () => {
+    it('a sofa fully over a rug is ok for both', () => {
+      const sofa = box({ id: 'sofa', name: 'Sofa' });
+      const rug = box({ id: 'rug', name: 'Rug', w: 3000, d: 2000, h: 0 });
+      expect(checkPiece(sofa, [rug], world).state).toBe('ok');
+      expect(checkPiece(rug, [sofa], world).state).toBe('ok');
+    });
+    it('a rug overlapping a wall still hits it', () => {
+      const rug = box({ id: 'rug', name: 'Rug', h: 0, x: 2000, z: 6475 - 450 });
+      const r = checkPiece(rug, [], world);
+      expect(r.state).toBe('hit');
+      expect(r.reason).toBe('hits wall');
+    });
+    it('a rug in front of a sofa does not stop its clearance ray', () => {
+      const sofa = box({ id: 'sofa', name: 'Sofa' });
+      const rug = box({ id: 'rug', name: 'Rug', h: 0, z: 4865 + 450 + 300, d: 400 });
+      const bare = checkPiece(sofa, [], world).clearances.find((c) => c.dir === 'front')!;
+      const withRug = checkPiece(sofa, [rug], world).clearances.find((c) => c.dir === 'front')!;
+      expect(withRug.mm).toBeCloseTo(bare.mm, 3);
+    });
+  });
 });
