@@ -91,10 +91,33 @@ const OBSTACLE_NAME: Record<Obstacle['kind'], string> = {
   column: 'column',
 };
 
-interface Solid {
+export interface Solid {
+  name: string;
+  kind: 'wall' | 'obstacle' | 'piece' | 'swing' | 'front' | 'leaf';
   polys: Vec2[][];
   lo: number;
   hi: number;
+}
+
+/**
+ * Everything a body can bump into, as height-banded solids. Floor coverings are left out.
+ * Door swings are listed only with `swings: true` (they block furniture, not bodies).
+ */
+export function collectSolids(world: FitWorld, pieces: Piece[], opts: { exclude?: string; swings?: boolean } = {}): Solid[] {
+  const out: Solid[] = [];
+  for (const w of world.walls) out.push({ name: 'wall', kind: 'wall', polys: [w.poly], lo: -WALL_TOP, hi: WALL_TOP });
+  for (const o of world.obstacles)
+    out.push({ name: OBSTACLE_NAME[o.kind], kind: 'obstacle', polys: [o.poly], lo: 0, hi: Math.max(o.height, THIN) });
+  if (opts.swings)
+    for (const s of world.swings) {
+      const roomName = world.plan.rooms.find((r) => r.id === s.room)?.name ?? 'a';
+      out.push({ name: `${roomName} door swing`, kind: 'swing', polys: [s.poly], lo: 0, hi: DOOR_H });
+    }
+  for (const q of pieces) {
+    if (q.id === opts.exclude || isCovering(q)) continue;
+    out.push({ name: q.name, kind: 'piece', polys: pieceFootprints(q), lo: q.elevation, hi: q.elevation + Math.max(q.h, THIN) });
+  }
+  return out;
 }
 
 const rangesOverlap = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) > 0;
@@ -126,14 +149,8 @@ export function checkPiece(
   const lo = p.elevation;
   const hi = p.elevation + Math.max(p.h, THIN);
 
-  const solids: { name: string; kind: 'wall' | 'obstacle' | 'piece'; solid: Solid }[] = [];
-  for (const w of world.walls) solids.push({ name: 'wall', kind: 'wall', solid: { polys: [w.poly], lo: -WALL_TOP, hi: WALL_TOP } });
-  for (const o of world.obstacles)
-    solids.push({ name: OBSTACLE_NAME[o.kind], kind: 'obstacle', solid: { polys: [o.poly], lo: 0, hi: Math.max(o.height, THIN) } });
-  for (const q of others) {
-    if (q.id === p.id || isCovering(q) || isCovering(p)) continue;
-    solids.push({ name: q.name, kind: 'piece', solid: { polys: pieceFootprints(q), lo: q.elevation, hi: q.elevation + Math.max(q.h, THIN) } });
-  }
+  const covering = isCovering(p);
+  const solids = collectSolids(world, covering ? [] : others, { exclude: p.id, swings: true });
   const hits = (s: Solid) => rangesOverlap(lo, hi, s.lo, s.hi) && feet.some((f) => s.polys.some((sp) => convexOverlap(f, sp)));
 
   let state: FitState = 'ok';
@@ -143,20 +160,15 @@ export function checkPiece(
     reason = 'outside the flat';
   }
   if (state === 'ok') {
-    for (const e of solids.filter((s) => s.kind === 'wall')) if (hits(e.solid)) { state = 'hit'; reason = 'hits wall'; break; }
+    for (const e of solids) if (e.kind === 'wall' && hits(e)) { state = 'hit'; reason = 'hits wall'; break; }
   }
   if (state === 'ok') {
-    for (const s of world.swings) {
-      if (hits({ polys: [s.poly], lo: 0, hi: DOOR_H })) {
-        const roomName = world.plan.rooms.find((r) => r.id === s.room)?.name ?? 'a';
-        state = 'hit';
-        reason = `hits ${roomName} door swing`;
-        break;
-      }
+    for (const e of solids) {
+      if (e.kind === 'swing' && hits({ ...e, lo: 0, hi: DOOR_H })) { state = 'hit'; reason = `hits ${e.name}`; break; }
     }
   }
   if (state === 'ok') {
-    for (const e of solids.filter((s) => s.kind !== 'wall')) if (hits(e.solid)) { state = 'hit'; reason = `hits ${e.name}`; break; }
+    for (const e of solids) if (e.kind !== 'wall' && e.kind !== 'swing' && hits(e)) { state = 'hit'; reason = `hits ${e.name}`; break; }
   }
 
   // Rays ignore door swings and anything that does not share the piece's height band.
@@ -165,8 +177,8 @@ export function checkPiece(
     for (const { from, d } of raysFor(p, dir)) {
       let mm = Infinity;
       for (const e of solids) {
-        if (!rangesOverlap(lo, hi, e.solid.lo, e.solid.hi)) continue;
-        for (const poly of e.solid.polys) mm = Math.min(mm, rayPolygon(from, d, poly));
+        if (e.kind === 'swing' || !rangesOverlap(lo, hi, e.lo, e.hi)) continue;
+        for (const poly of e.polys) mm = Math.min(mm, rayPolygon(from, d, poly));
       }
       if (mm > RAY_MAX) mm = Infinity;
       if (!best || mm < best.mm) {

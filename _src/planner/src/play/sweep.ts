@@ -1,0 +1,137 @@
+import type { Vec2 } from '../plan/types';
+import type { Piece } from '../layout/types';
+import { collectSolids, type FitWorld, type Solid } from '../fit/fit';
+import { convexOverlap, pointInPolygon, rayPolygon } from '../fit/geometry';
+import { SUBSTEP } from './constants';
+
+export interface Body {
+  key: 'person' | 'tray' | 'wheelchair' | 'vacuum' | 'custom' | 'carry';
+  w: number;
+  d: number;
+  h: number;
+  label: string;
+}
+/** yaw in degrees, same convention as Piece.rot (turns +x towards +z). */
+export interface Pose {
+  x: number;
+  z: number;
+  yaw: number;
+}
+export interface DriveWorld {
+  solids: Solid[];
+  /** null = no outline test (full floor). */
+  outline: Vec2[] | null;
+}
+
+const RAY_MAX = 20000;
+/** Rotation per substep, degrees. */
+const YAW_STEP = 5;
+
+const OUTSIDE: Solid = { name: 'outside the flat', kind: 'wall', polys: [], lo: -1e9, hi: 1e9 };
+
+export function driveWorld(
+  world: FitWorld,
+  pieces: Piece[],
+  extra: Solid[],
+  opts: { exclude?: string; outline?: Vec2[] | null } = {},
+): DriveWorld {
+  return {
+    solids: [...collectSolids(world, pieces, { exclude: opts.exclude }), ...extra],
+    outline: opts.outline === undefined ? world.outline : opts.outline,
+  };
+}
+
+export function bodyPoly(b: Body, p: Pose): Vec2[] {
+  const r = (p.yaw * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  const hw = b.w / 2;
+  const hd = b.d / 2;
+  return (
+    [
+      [-hw, -hd],
+      [hw, -hd],
+      [hw, hd],
+      [-hw, hd],
+    ] as const
+  ).map(([lx, lz]) => ({ x: p.x + lx * c - lz * s, z: p.z + lx * s + lz * c }));
+}
+
+const inBand = (s: Solid, h: number) => Math.min(h, s.hi) - Math.max(0, s.lo) > 0;
+
+/** The first solid the body overlaps at this pose (band [0, b.h]), or null. */
+export function collides(b: Body, p: Pose, w: DriveWorld): Solid | null {
+  const poly = bodyPoly(b, p);
+  if (w.outline && poly.some((v) => !pointInPolygon(v, w.outline!))) return OUTSIDE;
+  for (const s of w.solids) {
+    if (!inBand(s, b.h)) continue;
+    if (s.polys.some((sp) => convexOverlap(poly, sp))) return s;
+  }
+  return null;
+}
+
+const shortestTurn = (from: number, to: number) => ((((to - from) % 360) + 540) % 360) - 180;
+
+/**
+ * Move in substeps so a fast frame cannot tunnel. A blocked step retries with only
+ * its x part, then only its z part. The returned pose never overlaps a solid.
+ */
+export function moveBody(b: Body, from: Pose, to: Pose, w: DriveWorld): { pose: Pose; hit: Solid | null } {
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  const dyaw = shortestTurn(from.yaw, to.yaw);
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / SUBSTEP), Math.ceil(Math.abs(dyaw) / YAW_STEP));
+  const sx = dx / steps;
+  const sz = dz / steps;
+  const sy = dyaw / steps;
+  let pose = { ...from };
+  let hit: Solid | null = null;
+  for (let i = 0; i < steps; i++) {
+    const yaw = pose.yaw + sy;
+    const tries: Pose[] = [
+      { x: pose.x + sx, z: pose.z + sz, yaw },
+      { x: pose.x + sx, z: pose.z, yaw },
+      { x: pose.x, z: pose.z + sz, yaw },
+    ];
+    let moved = false;
+    for (let k = 0; k < tries.length; k++) {
+      if (k > 0 && (k === 1 ? sx : sz) === 0) continue;
+      const blocker = collides(b, tries[k]!, w);
+      if (!blocker) {
+        pose = tries[k]!;
+        moved = true;
+        break;
+      }
+      if (k === 0) hit ??= blocker;
+    }
+    if (!moved) break;
+  }
+  return { pose, hit };
+}
+
+/** Passage width at a pose: body width plus the free run to each side, measured from the side midpoints. */
+export function sideGaps(b: Body, p: Pose, w: DriveWorld): { width: number; left: string; right: string } {
+  const r = (p.yaw * Math.PI) / 180;
+  const rx = Math.cos(r);
+  const rz = Math.sin(r);
+  const reach = (sign: 1 | -1) => {
+    const from = { x: p.x + sign * rx * (b.w / 2), z: p.z + sign * rz * (b.w / 2) };
+    const dir = { x: sign * rx, z: sign * rz };
+    let best = RAY_MAX;
+    let name = '';
+    for (const s of w.solids) {
+      if (!inBand(s, b.h)) continue;
+      for (const poly of s.polys) {
+        const t = rayPolygon(from, dir, poly);
+        if (t < best) {
+          best = t;
+          name = s.name;
+        }
+      }
+    }
+    return { mm: best, name };
+  };
+  const right = reach(1);
+  const left = reach(-1);
+  return { width: b.w + left.mm + right.mm, left: left.name, right: right.name };
+}
