@@ -137,7 +137,7 @@ export function doorSwings(plan: Plan): { id: string; room: RoomId; poly: Vec2[]
 
 /**
  * Outer face of the exterior walls: the outer boundary of the union of every wall
- * (unsplit) and every room except the balcony, which lies outside the walls.
+ * (unsplit), every room and the balcony slab (the balcony is furnishable).
  * Works for axis-aligned plans, by cells of the plan's coordinate grid.
  */
 export function flatOutline(plan: Plan): Vec2[] {
@@ -147,7 +147,8 @@ export function flatOutline(plan: Plan): Vec2[] {
       const h = w.thickness / 2;
       return [at(w, f, 0, -h), at(w, f, f.len, -h), at(w, f, f.len, h), at(w, f, 0, h)];
     }),
-    ...plan.rooms.filter((r) => r.id !== 'balcony').map((r) => r.poly),
+    ...plan.rooms.map((r) => r.poly),
+    ...plan.slabs.filter((sl) => sl.kind === 'balcony').map((sl) => sl.poly),
   ];
   const uniq = (vals: number[]) => [...new Set(vals.map((n) => Math.round(n * 1000) / 1000))].sort((a, b) => a - b);
   const xs = uniq(shapes.flat().map((p) => p.x));

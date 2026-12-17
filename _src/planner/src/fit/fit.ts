@@ -24,6 +24,10 @@ export interface FitWorld {
 const RAY_MAX = 20000;
 const CIRCLE_SEGMENTS = 24;
 const WALL_TOP = 1e9;
+/** Scale that makes the 24-gon circumscribe the circle (never under-sizes it). */
+const CIRCUM = Math.cos(Math.PI / CIRCLE_SEGMENTS);
+/** Zero-height things (floor zones, rugs) occupy this much height. */
+const THIN = 1;
 
 export function buildFitWorld(plan: Plan): FitWorld {
   return {
@@ -59,7 +63,7 @@ export function pieceFootprints(p: Piece): Vec2[][] {
     parts = [
       Array.from({ length: CIRCLE_SEGMENTS }, (_, i) => {
         const t = (i / CIRCLE_SEGMENTS) * Math.PI * 2;
-        return [hw * Math.cos(t), hd * Math.sin(t)] as [number, number];
+        return [(hw * Math.cos(t)) / CIRCUM, (hd * Math.sin(t)) / CIRCUM] as [number, number];
       }),
     ];
   } else if (p.shape === 'lshape' && p.arm) {
@@ -92,14 +96,22 @@ interface Solid {
 
 const rangesOverlap = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) > 0;
 
-function rayFor(p: Piece, dir: Clearance['dir']): { from: Vec2; d: Vec2 } {
+/** Ray origins for a side: midpoint plus both ends inset 1 mm, all cast along the outward normal. */
+function raysFor(p: Piece, dir: Clearance['dir']): { from: Vec2; d: Vec2 }[] {
   const hw = p.w / 2;
   const hd = p.d / 2;
-  const [lx, lz, nx, nz] =
-    dir === 'front' ? [0, hd, 0, 1] : dir === 'back' ? [0, -hd, 0, -1] : dir === 'right' ? [hw, 0, 1, 0] : [-hw, 0, -1, 0];
-  const from = toWorld(p, lx, lz);
-  const tip = toWorld(p, lx + nx, lz + nz);
-  return { from, d: { x: tip.x - from.x, z: tip.z - from.z } };
+  const [nx, nz] = dir === 'front' ? [0, 1] : dir === 'back' ? [0, -1] : dir === 'right' ? [1, 0] : [-1, 0];
+  const horizontal = dir === 'front' || dir === 'back';
+  const edge = dir === 'front' ? hd : dir === 'back' ? -hd : dir === 'right' ? hw : -hw;
+  const half = horizontal ? hw : hd;
+  const inset = Math.max(0, half - 1);
+  return [0, -inset, inset].map((t) => {
+    const lx = horizontal ? t : edge;
+    const lz = horizontal ? edge : t;
+    const from = toWorld(p, lx, lz);
+    const tip = toWorld(p, lx + nx, lz + nz);
+    return { from, d: { x: tip.x - from.x, z: tip.z - from.z } };
+  });
 }
 
 export function checkPiece(
@@ -109,15 +121,15 @@ export function checkPiece(
 ): { state: FitState; reason: string | null; clearances: Clearance[] } {
   const feet = pieceFootprints(p);
   const lo = p.elevation;
-  const hi = p.elevation + p.h;
+  const hi = p.elevation + Math.max(p.h, THIN);
 
   const solids: { name: string; kind: 'wall' | 'obstacle' | 'piece'; solid: Solid }[] = [];
   for (const w of world.walls) solids.push({ name: 'wall', kind: 'wall', solid: { polys: [w.poly], lo: -WALL_TOP, hi: WALL_TOP } });
   for (const o of world.obstacles)
-    solids.push({ name: OBSTACLE_NAME[o.kind], kind: 'obstacle', solid: { polys: [o.poly], lo: 0, hi: o.height } });
+    solids.push({ name: OBSTACLE_NAME[o.kind], kind: 'obstacle', solid: { polys: [o.poly], lo: 0, hi: Math.max(o.height, THIN) } });
   for (const q of others) {
     if (q.id === p.id) continue;
-    solids.push({ name: q.name, kind: 'piece', solid: { polys: pieceFootprints(q), lo: q.elevation, hi: q.elevation + q.h } });
+    solids.push({ name: q.name, kind: 'piece', solid: { polys: pieceFootprints(q), lo: q.elevation, hi: q.elevation + Math.max(q.h, THIN) } });
   }
   const hits = (s: Solid) => rangesOverlap(lo, hi, s.lo, s.hi) && feet.some((f) => s.polys.some((sp) => convexOverlap(f, sp)));
 
@@ -146,15 +158,20 @@ export function checkPiece(
 
   // Rays ignore door swings and anything that does not share the piece's height band.
   const clearances: Clearance[] = (['front', 'back', 'left', 'right'] as const).map((dir) => {
-    const { from, d } = rayFor(p, dir);
-    let mm = Infinity;
-    for (const e of solids) {
-      if (!rangesOverlap(lo, hi, e.solid.lo, e.solid.hi)) continue;
-      for (const poly of e.solid.polys) mm = Math.min(mm, rayPolygon(from, d, poly));
+    let best: Clearance | null = null;
+    for (const { from, d } of raysFor(p, dir)) {
+      let mm = Infinity;
+      for (const e of solids) {
+        if (!rangesOverlap(lo, hi, e.solid.lo, e.solid.hi)) continue;
+        for (const poly of e.solid.polys) mm = Math.min(mm, rayPolygon(from, d, poly));
+      }
+      if (mm > RAY_MAX) mm = Infinity;
+      if (!best || mm < best.mm) {
+        const reach = Number.isFinite(mm) ? mm : RAY_MAX;
+        best = { dir, mm, from, to: { x: from.x + d.x * reach, z: from.z + d.z * reach } };
+      }
     }
-    if (mm > RAY_MAX) mm = Infinity;
-    const reach = Number.isFinite(mm) ? mm : RAY_MAX;
-    return { dir, mm, from, to: { x: from.x + d.x * reach, z: from.z + d.z * reach } };
+    return best!;
   });
 
   if (state === 'ok' && clearances.some((c) => c.mm < TIGHT)) state = 'tight';

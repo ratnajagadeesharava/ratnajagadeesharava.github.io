@@ -39,6 +39,7 @@ describe('fit engine', () => {
     expect(checkPiece(flat, [], world).state).toBe('ok');
     const r = checkPiece({ ...flat, rot: 30 }, [], world);
     expect(r.state).toBe('hit');
+    expect(r.reason).toBe('hits wall');
   });
 
   it('a box in the master bedroom door swing hits it', () => {
@@ -90,8 +91,51 @@ describe('fit engine', () => {
     expect(r.reason).toBe('hits kitchen counter');
   });
 
-  it('a ray that reaches nothing reports no tight state', () => {
-    const r = checkPiece(box(), [], world);
-    expect(r.clearances.every((c) => c.mm > 0)).toBe(true);
+  it('a ray that reaches nothing reports Infinity and is not tight', () => {
+    const empty = { ...world, walls: [], swings: [], obstacles: [] };
+    const r = checkPiece(box(), [], empty);
+    expect(r.state).toBe('ok');
+    for (const c of r.clearances) expect(c.mm).toBe(Infinity);
+  });
+
+  it('rays ignore obstacles outside the piece height band', () => {
+    const at = { w: 300, d: 300, x: 9300, z: 8291 - 40 - 150, h: 600 };
+    expect(checkPiece(box({ ...at, elevation: 0 }), [], world).state).toBe('tight');
+    const hung = checkPiece(box({ ...at, elevation: 1200 }), [], world);
+    expect(hung.state).toBe('ok');
+  });
+
+  it('a cabinet inside a shower zone hits it', () => {
+    const s = UNIT8.obstacles.find((o) => o.kind === 'shower')!;
+    const cx = (s.poly[0]!.x + s.poly[2]!.x) / 2;
+    const cz = (s.poly[0]!.z + s.poly[2]!.z) / 2;
+    const r = checkPiece(box({ w: 200, d: 200, h: 800, x: cx, z: cz }), [], world);
+    expect(r.state).toBe('hit');
+    expect(r.reason).toBe('hits shower area');
+  });
+
+  it('a flat rug (h 0) overlapping a wall hits it', () => {
+    const r = checkPiece(box({ name: 'Rug', h: 0, x: 2000, z: 6475 - 450 }), [], world);
+    expect(r.state).toBe('hit');
+    expect(r.reason).toBe('hits wall');
+  });
+
+  it('a round table 2 mm into a wall hits (polygon circumscribes the circle)', () => {
+    const t = box({ shape: 'cylinder', w: 600, d: 600, x: 2000, z: 6465 - 300 + 2, rot: 7.5 });
+    expect(checkPiece(t, [], world).reason).toBe('hits wall');
+  });
+
+  it('a 30 degree box whose corner is 5 mm from a wall is tight, not ok', () => {
+    const cz = 6465 - 5 - (1000 * 0.5 + 450 * Math.cos(Math.PI / 6));
+    const r = checkPiece(box({ x: 2000, z: cz, rot: 30 }), [], world);
+    expect(r.state).toBe('tight');
+    const m = Math.min(...r.clearances.map((c) => c.mm));
+    expect(m).toBeLessThan(10);
+  });
+
+  it('a chair on the balcony is not outside the flat', () => {
+    const r = checkPiece(box({ name: 'Chair', w: 600, d: 600, x: 10961, z: 4865 }), [], world);
+    expect(r.reason).not.toBe('outside the flat');
+    expect(r.state).not.toBe('hit');
   });
 });

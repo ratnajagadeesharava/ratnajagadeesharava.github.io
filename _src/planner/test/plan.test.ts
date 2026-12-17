@@ -228,12 +228,12 @@ describe('UNIT8 plan data', () => {
     }
   });
 
-  it('flat outline encloses every room except the balcony, and excludes the corridor', () => {
+  it('flat outline encloses every room including the balcony, and excludes the corridor', () => {
     const outline = flatOutline(plan);
     expect(outline.length).toBeGreaterThanOrEqual(4);
     for (const room of plan.rooms) {
       const c = centroidOfBox(room.poly);
-      expect(pointInPolygon(c, outline), room.id).toBe(room.id !== 'balcony');
+      expect(pointInPolygon(c, outline), room.id).toBe(true);
     }
     expect(plan.context.length).toBeGreaterThanOrEqual(2);
     expect(pointInPolygon(centroidOfBox(plan.context[0]!), outline)).toBe(false);
