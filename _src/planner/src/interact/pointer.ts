@@ -27,7 +27,7 @@ export interface Pointer {
   select(id: string | null): void;
   /** Runs whenever the selection changes. Returns an unsubscribe. */
   onSelect(fn: (id: string | null) => void): () => void;
-  /** Snap to the nearest wall face while dragging (default on; hold Alt to drag freely). */
+  /** Snap to the nearest wall face while dragging (default off; holding Alt inverts it for one drag move). */
   setSnap(on: boolean): void;
   dragging(): boolean;
   dispose(): void;
@@ -39,13 +39,15 @@ export interface PointerContext {
   world: FitWorld;
   furniture: Furniture;
   overlays: Overlays;
+  /** Where key and blur events are heard; defaults to window (tests pass a stand-in). */
+  win?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
 }
 
 const mod360 = (a: number) => Math.round((((a % 360) + 360) % 360) * 1e6) / 1e6;
 
 /** Typing in a form field must not move furniture. */
 function isEditable(t: EventTarget | null): boolean {
-  if (!(t instanceof HTMLElement)) return false;
+  if (typeof HTMLElement === 'undefined' || !(t instanceof HTMLElement)) return false;
   return t.isContentEditable || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
 }
 
@@ -59,7 +61,7 @@ export function replacePiece(layout: Layout, p: Piece): Layout {
   return { ...layout, pieces: layout.pieces.map((q) => (q.id === p.id ? p : q)) };
 }
 
-export function attachPointer({ viewer, store, world, furniture, overlays }: PointerContext): Pointer {
+export function attachPointer({ viewer, store, world, furniture, overlays, win = window }: PointerContext): Pointer {
   const canvas = viewer.dom;
   const raycaster = new Raycaster();
   const ndc = new Vector2();
@@ -68,7 +70,7 @@ export function attachPointer({ viewer, store, world, furniture, overlays }: Poi
   const subs = new Set<(id: string | null) => void>();
 
   let selected: string | null = null;
-  let snap = true;
+  let snap = false;
 
   // press / drag state
   let press: {
@@ -130,13 +132,22 @@ export function attachPointer({ viewer, store, world, furniture, overlays }: Poi
     const at = floorPoint(ev, p.elevation);
     if (!at) return;
     let next: Piece = { ...p, x: Math.round(at.x + press.offset.x), z: Math.round(at.z + press.offset.z) };
-    if (snap && !ev.altKey) next = snapToWall(next, world);
+    if (snap !== ev.altKey) next = snapToWall(next, world);
     if (next.x === p.x && next.z === p.z && next.rot === p.rot) return;
     store.set(replacePiece(store.get(), next), { history: false });
     dragChanged = true;
   }
 
+  /** Ends a press whose pointerup never arrived (lost capture, blur, OS gesture), keeping moves made so far. */
+  function abandon(): void {
+    if (!press) return;
+    endDrag(press.moved);
+    overlays.refreshAll();
+  }
+
   const onDown = (ev: PointerEvent) => {
+    // the same pointer pressing again means its last pointerup was swallowed
+    if (press && ev.pointerId === press.pointerId) abandon();
     if (press || ev.button !== 0 || !ev.isPrimary) return;
     const id = furniture.pickPiece(ev);
     press = { id, pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, offset: null, moved: false };
@@ -159,7 +170,10 @@ export function attachPointer({ viewer, store, world, furniture, overlays }: Poi
   };
 
   const onMove = (ev: PointerEvent) => {
-    if (!press || ev.pointerId !== press.pointerId || !dragging) return;
+    if (!press || ev.pointerId !== press.pointerId) return;
+    // no button held: the release happened somewhere we never heard about
+    if (ev.buttons === 0) return abandon();
+    if (!dragging) return;
     // a click should not move the piece
     if (!press.moved && Math.hypot(ev.clientX - press.x, ev.clientY - press.y) < DRAG_START) return;
     press.moved = true;
@@ -171,17 +185,18 @@ export function attachPointer({ viewer, store, world, furniture, overlays }: Poi
     if (!press || ev.pointerId !== press.pointerId) return;
     const emptyClick = !press.id && Math.hypot(ev.clientX - press.x, ev.clientY - press.y) < DRAG_START;
     if (pending) applyMove();
-    if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
+    // end first: releasing capture fires lostpointercapture, which would otherwise end it uncommitted
     endDrag(press?.moved ?? false);
+    if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
     if (emptyClick) select(null);
     overlays.refreshAll();
   };
 
   const onCancel = (ev: PointerEvent) => {
     if (!press || ev.pointerId !== press.pointerId) return;
-    endDrag(press.moved);
-    overlays.refreshAll();
+    abandon();
   };
+  const onBlur = () => abandon();
 
   // ---- keyboard (store changes re-check every piece through the store subscription in main.ts)
   function commit(p: Piece): void {
@@ -259,7 +274,9 @@ export function attachPointer({ viewer, store, world, furniture, overlays }: Poi
   canvas.addEventListener('pointermove', onMove);
   canvas.addEventListener('pointerup', onUp);
   canvas.addEventListener('pointercancel', onCancel);
-  window.addEventListener('keydown', onKey);
+  canvas.addEventListener('lostpointercapture', onCancel);
+  win.addEventListener('blur', onBlur);
+  win.addEventListener('keydown', onKey);
 
   // a piece removed by undo or elsewhere can no longer be selected
   const unsub = store.subscribe((l) => {
@@ -286,7 +303,9 @@ export function attachPointer({ viewer, store, world, furniture, overlays }: Poi
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointercancel', onCancel);
-      window.removeEventListener('keydown', onKey);
+      canvas.removeEventListener('lostpointercapture', onCancel);
+      win.removeEventListener('blur', onBlur);
+      win.removeEventListener('keydown', onKey);
       unsub();
     },
   };
