@@ -11,7 +11,7 @@ import { Box3, Color, type Mesh, type MeshStandardNodeMaterial, type Object3D } 
 
 describe('buildShell', () => {
   it('renders the neighbouring context as flat, opaque, shadowless footprints with an outline', () => {
-    const shell = buildShell(UNIT8, defaultLayout(), vi.fn());
+    const shell = buildShell(UNIT8, defaultLayout('Plan A', FLOOR), vi.fn());
     const ctx = shell.root.getObjectByName('context') as Mesh;
     const outline = shell.root.getObjectByName('context-outline')!;
     expect(ctx).toBeDefined();
@@ -24,7 +24,7 @@ describe('buildShell', () => {
 
   it('keeps every painted face pending until the next upload, and asks for a frame', () => {
     const onChange = vi.fn();
-    const shell = buildShell(UNIT8, defaultLayout(), onChange);
+    const shell = buildShell(UNIT8, defaultLayout('Plan A', FLOOR), onChange);
     const attr = shell.walls.geometry.getAttribute('color') as BufferAttribute;
     attr.clearUpdateRanges();
     shell.setWallColor('left-living:L', '#2f4f4f');
@@ -34,7 +34,7 @@ describe('buildShell', () => {
   });
 
   it('maps triangles back to their face', () => {
-    const shell = buildShell(UNIT8, defaultLayout());
+    const shell = buildShell(UNIT8, defaultLayout('Plan A', FLOOR));
     const attr = shell.walls.geometry.getAttribute('color') as BufferAttribute;
     const triangles = attr.count / 3;
     const ids = new Set<string>();
@@ -48,7 +48,7 @@ describe('buildShell', () => {
 
   it('skirting takes its face colour, 10% darker, and follows a repaint', () => {
     expect(darker('#ffffff')).toBe('#e6e6e6');
-    const shell = buildShell(UNIT8, defaultLayout());
+    const shell = buildShell(UNIT8, defaultLayout('Plan A', FLOOR));
     const attr = shell.walls.geometry.getAttribute('color') as BufferAttribute;
     const pos = shell.walls.geometry.getAttribute('position') as BufferAttribute;
     const has = (hex: string, below: number) => {

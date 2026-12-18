@@ -34,7 +34,7 @@ const piece = (o: Partial<Piece>): Piece => ({
 
 describe('room stats', () => {
   it('lists a piece in the room containing its centre and subtracts its footprint', () => {
-    const l = { ...defaultLayout(), pieces: [piece({})] };
+    const l = { ...defaultLayout('Plan A', FLOOR), pieces: [piece({})] };
     const s = roomStats(plan, l).find((r) => r.id === 'living')!;
     expect(s.pieces.map((p) => p.id)).toEqual(['p']);
     expect(s.area).toBeCloseTo(roomArea(living));
@@ -42,7 +42,7 @@ describe('room stats', () => {
   });
 
   it('rugs do not take floor space', () => {
-    const l = { ...defaultLayout(), pieces: [piece({ h: 8 })] };
+    const l = { ...defaultLayout('Plan A', FLOOR), pieces: [piece({ h: 8 })] };
     const s = roomStats(plan, l).find((r) => r.id === 'living')!;
     expect(s.pieces).toHaveLength(1);
     expect(s.free).toBeCloseTo(roomArea(living) - livingObstacles);
@@ -52,7 +52,7 @@ describe('room stats', () => {
     // centre just inside the living room's top edge, footprint crossing the wall above
     const minZ = Math.min(...zs);
     const p = piece({ z: minZ + 100, d: 600 });
-    const l = { ...defaultLayout(), pieces: [p] };
+    const l = { ...defaultLayout('Plan A', FLOOR), pieces: [p] };
     const stats = roomStats(plan, l);
     expect(roomOfPiece(plan, p)).toBe('living');
     expect(stats.filter((s) => s.pieces.length).map((s) => s.id)).toEqual(['living']);
@@ -60,13 +60,13 @@ describe('room stats', () => {
 
   it('obstacles come off the free area, which never goes negative', () => {
     const kitchen = plan.obstacles.find((o) => o.room === 'kitchen');
-    const stats = roomStats(plan, defaultLayout());
+    const stats = roomStats(plan, defaultLayout('Plan A', FLOOR));
     if (kitchen) {
       const s = stats.find((r) => r.id === 'kitchen')!;
       expect(s.free).toBeLessThan(s.area);
     }
     const huge = piece({ w: 11000, d: 11000 });
-    const s2 = roomStats(plan, { ...defaultLayout(), pieces: [huge] }).find((r) => r.id === 'living')!;
+    const s2 = roomStats(plan, { ...defaultLayout('Plan A', FLOOR), pieces: [huge] }).find((r) => r.id === 'living')!;
     expect(s2.free).toBe(0);
   });
 
@@ -82,7 +82,7 @@ describe('room stats', () => {
 });
 
 describe('rooms list signature', () => {
-  const base = { ...defaultLayout(), pieces: [piece({})] };
+  const base = { ...defaultLayout('Plan A', FLOOR), pieces: [piece({})] };
   const sig = roomsSignature(plan, base);
 
   it('is stable for the same content, and ignores selection-only changes', () => {
@@ -127,7 +127,7 @@ describe('paint helpers', () => {
   });
 
   it('shellChanges finds changed faces, ceiling and floors', () => {
-    const a = defaultLayout();
+    const a = defaultLayout('Plan A', FLOOR);
     expect(shellChanges(a, { ...a })).toEqual({ walls: [], ceiling: false, floors: [] });
     const id = Object.keys(a.wallColors)[0]!;
     const b = {
@@ -198,7 +198,7 @@ describe('Drive section (review)', () => {
     }) as unknown as Drive;
 
   function mount(dc: DriveControl, pieces: Piece[], extra: Partial<PanelContext> = {}) {
-    const store = createStore({ ...defaultLayout(), pieces });
+    const store = createStore({ ...defaultLayout('Plan A', FLOOR), pieces });
     const ctx = {
       store,
       pointer: { selected: () => pieces[0]?.id ?? null },
@@ -311,7 +311,7 @@ describe('room groups in the rooms list', () => {
 
   it('one <details> per flat, only the owner\'s open', () => {
     const p = flatsPlan();
-    const list = buildRoomGroups(p, roomStats(p, defaultLayout()), 'metric', () => {}) as unknown as FakeElement;
+    const list = buildRoomGroups(p, roomStats(p, defaultLayout('Plan A', FLOOR)), 'metric', () => {}) as unknown as FakeElement;
     const groups = list.all().filter((e) => e.tagName === 'DETAILS');
     expect(groups.length).toBe(4);
     expect(groups.map((d) => d.getAttribute('open') !== null)).toEqual([true, false, false, false]);
@@ -319,7 +319,7 @@ describe('room groups in the rooms list', () => {
   });
 
   it('UNIT8 alone: a single open group', () => {
-    const list = buildRoomGroups(UNIT8, roomStats(UNIT8, defaultLayout()), 'metric', () => {}) as unknown as FakeElement;
+    const list = buildRoomGroups(UNIT8, roomStats(UNIT8, defaultLayout('Plan A', FLOOR)), 'metric', () => {}) as unknown as FakeElement;
     const groups = list.all().filter((e) => e.tagName === 'DETAILS');
     expect(groups.length).toBe(1);
     expect(groups[0]!.getAttribute('open')).not.toBeNull();
@@ -343,7 +343,7 @@ describe('group titles and the open group', () => {
   it('the F006 page opens its single group in the rooms list', () => {
     installFakeDom();
     try {
-      const list = buildRoomGroups(F006, roomStats(F006, defaultLayout()), 'metric', () => {}) as unknown as FakeElement;
+      const list = buildRoomGroups(F006, roomStats(F006, defaultLayout('Plan A', FLOOR)), 'metric', () => {}) as unknown as FakeElement;
       const groups = list.all().filter((e) => e.tagName === 'DETAILS');
       expect(groups.map((d) => d.getAttribute('open') !== null)).toEqual([true]);
     } finally {

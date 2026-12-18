@@ -120,7 +120,7 @@ const box = (o: Partial<Piece>): Piece => ({
 
 function setup(layout: Partial<Layout> = {}, plan: Plan = UNIT8) {
   const stub = viewerStub();
-  const store = createStore({ ...defaultLayout(), ...layout });
+  const store = createStore({ ...defaultLayout('Plan A', FLOOR), ...layout });
   const doors = createDoorState(plan, stub.viewer);
   const fronts = createFrontState(stub.viewer);
   // main.ts animates the doors on every frame
@@ -421,7 +421,7 @@ describe('routes', () => {
     out = undefined;
     void s.routes.play('r1').then((r) => (out = r));
     for (let i = 0; i < 10; i++) s.frame();
-    s.store.reset({ ...defaultLayout(), routes: [route] });
+    s.store.reset({ ...defaultLayout('Plan A', FLOOR), routes: [route] });
     await Promise.resolve();
     await Promise.resolve();
     expect(out).toEqual({ stopped: expect.any(String) });
@@ -445,7 +445,7 @@ describe('route repair', () => {
   it('clamps route points, caps names and the number of routes', () => {
     const far = { id: 'f', name: 'x'.repeat(500), from: { x: -1e9, z: 5 }, to: { x: 5, z: 1e9 } };
     const many = Array.from({ length: 80 }, (_, i) => ({ id: `r${i}`, name: 'R', from: { x: 0, z: 0 }, to: { x: 1, z: 1 } }));
-    const l = validateLayout({ ...defaultLayout(), routes: [far, ...many] })!;
+    const l = validateLayout({ ...defaultLayout('Plan A', FLOOR), routes: [far, ...many] }, FLOOR)!;
     const r = l.routes[0]!;
     expect(r.from.x).toBe(-100000);
     expect(r.to.z).toBe(100000);

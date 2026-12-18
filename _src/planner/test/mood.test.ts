@@ -63,7 +63,7 @@ describe('mood storage', () => {
 
 describe('applyMood', () => {
   it('evening adds at most MAX_POINT_LIGHTS point lights, one per room first, none casting shadows', () => {
-    const c = ctx(defaultLayout());
+    const c = ctx(defaultLayout('Plan A', FLOOR));
     applyMood('evening', c);
     const lights = pointLights(c.scene);
     // the balcony is open to the sky: no ceiling light; the 12 indoor rooms each get one
@@ -79,7 +79,7 @@ describe('applyMood', () => {
   });
 
   it('day removes them all', () => {
-    const c = ctx({ ...defaultLayout(), pieces: [lamp(0)] });
+    const c = ctx({ ...defaultLayout('Plan A', FLOOR), pieces: [lamp(0)] });
     applyMood('evening', c);
     expect(pointLights(c.scene).length).toBeGreaterThan(0);
     applyMood('day', c);
@@ -92,13 +92,13 @@ describe('applyMood', () => {
 
   it('with 20 glow pieces the total is still at most 12, rooms first', () => {
     const pieces = Array.from({ length: 20 }, (_, i) => lamp(i));
-    const c = ctx({ ...defaultLayout(), pieces });
+    const c = ctx({ ...defaultLayout('Plan A', FLOOR), pieces });
     applyMood('evening', c);
     expect(pointLights(c.scene).length).toBeLessThanOrEqual(MAX_POINT_LIGHTS);
 
     // a plan with only two rooms leaves ten slots for lamps
     const small = { ...UNIT8, rooms: UNIT8.rooms.slice(0, 2) };
-    const c2 = ctx({ ...defaultLayout(), pieces }, small);
+    const c2 = ctx({ ...defaultLayout('Plan A', FLOOR), pieces }, small);
     applyMood('evening', c2);
     const lights = pointLights(c2.scene);
     expect(lights).toHaveLength(MAX_POINT_LIGHTS);
@@ -205,7 +205,7 @@ describe('lights near you on FLOOR (Review Focus 5)', () => {
   });
 
   it('applyMood lights the rooms near the point of interest', () => {
-    const c = ctx(defaultLayout(), FLOOR, inRoom(FLOOR, 'f3-master'));
+    const c = ctx(defaultLayout('Plan A', FLOOR), FLOOR, inRoom(FLOOR, 'f3-master'));
     applyMood('evening', c);
     const rooms = pointLights(c.scene).filter((l) => l.userData.room).map((l) => l.userData.room as string);
     expect(rooms.length).toBeLessThanOrEqual(MAX_POINT_LIGHTS);
@@ -215,7 +215,7 @@ describe('lights near you on FLOOR (Review Focus 5)', () => {
   });
 
   it('moving within one flat does not re-apply; walking into another flat does', () => {
-    const c = ctx(defaultLayout(), FLOOR, inRoom(FLOOR, 'f3-master'));
+    const c = ctx(defaultLayout('Plan A', FLOOR), FLOOR, inRoom(FLOOR, 'f3-master'));
     applyMood('evening', c);
     const group = c.scene.getObjectByName('evening-lights');
     for (const id of ['f3-kitchen', 'f3-living', 'f3-bed2']) {
@@ -235,7 +235,7 @@ describe('lights near you on FLOOR (Review Focus 5)', () => {
   });
 
   it('by day following does nothing', () => {
-    const c = ctx(defaultLayout(), FLOOR, inRoom(FLOOR, 'f3-master'));
+    const c = ctx(defaultLayout('Plan A', FLOOR), FLOOR, inRoom(FLOOR, 'f3-master'));
     applyMood('day', c);
     expect(followPoi('day', { ...c, poi: inRoom(FLOOR, 'f1-living') })).toBe(false);
     expect(pointLights(c.scene)).toHaveLength(0);
@@ -244,7 +244,7 @@ describe('lights near you on FLOOR (Review Focus 5)', () => {
   it('UNIT8 alone lights the same rooms as before, wherever the point is', () => {
     const today = new Set(UNIT8.rooms.filter((r) => r.id !== 'balcony').slice(0, MAX_POINT_LIGHTS).map((r) => r.id));
     for (const poi of [{ x: 3000, z: 3000 }, inRoom(UNIT8, 'kitchen'), { x: -50000, z: 90000 }]) {
-      const c = ctx(defaultLayout(), UNIT8, poi);
+      const c = ctx(defaultLayout('Plan A', FLOOR), UNIT8, poi);
       applyMood('evening', c);
       expect(new Set(pointLights(c.scene).filter((l) => l.userData.room).map((l) => l.userData.room))).toEqual(today);
     }

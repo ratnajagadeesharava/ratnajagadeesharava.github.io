@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FLOOR } from '../src/plan/floor';
 import { createMeasure } from '../src/interact/measure';
 import { createStore } from '../src/layout/store';
 import { defaultLayout } from '../src/layout/defaults';
@@ -24,7 +25,7 @@ describe('measuring tape and Walk', () => {
     let view: View = 'walk';
     const canvas = document.createElement('canvas') as unknown as FakeElement;
     const viewer = { dom: canvas, view: () => view, onRender: () => () => {}, requestRender() {} } as unknown as Viewer;
-    const m = createMeasure(viewer, UNIT8, createStore(defaultLayout()), document.createElement('div') as unknown as HTMLElement);
+    const m = createMeasure(viewer, UNIT8, createStore(defaultLayout('Plan A', FLOOR)), document.createElement('div') as unknown as HTMLElement);
     win.dispatchEvent(keyM());
     expect(m.active()).toBe(false);
     m.setActive(true);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FLOOR } from '../src/plan/floor';
 import { Vector3 } from 'three/webgpu';
 import { createFurniture } from '../src/render/furniture';
 import { pieceFootprints } from '../src/fit/fit';
@@ -58,7 +59,7 @@ describe('furniture meshes match the fit footprints', () => {
   for (const [name, o] of cases) {
     it(name, () => {
       const p = piece(o);
-      const pts = meshPoints({ ...defaultLayout(), pieces: [p] }, p.id);
+      const pts = meshPoints({ ...defaultLayout('Plan A', FLOOR), pieces: [p] }, p.id);
       const feet = pieceFootprints(p).map((f) => grow(f, 0.5));
       // every vertex lies inside the footprint (so the L's notch stays empty)...
       for (const q of pts) expect(feet.some((f) => pointInPolygon(q, f))).toBe(true);

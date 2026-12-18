@@ -24,6 +24,7 @@
  */
 import { CEILING, DOOR_H, EXT_WALL, INT_WALL } from '../constants';
 import { pointInPolygon } from '../derive';
+import { stairFlights } from '../stairs';
 import type { CoreObject, Opening, Plan, Room, Vec2, Wall } from '../types';
 import { LIFT_CAR, LIFT_DOOR_H, LIFT_DOOR_W } from '../../play/constants';
 
@@ -282,25 +283,31 @@ export function liftOf(plan: Plan, id: string): Lift | null {
 export interface ClosedSpace {
   id: string;
   /** As a solid's name (what the car is stuck at). */
-  name: 'open-to-sky void' | 'shaft';
+  name: 'open-to-sky void' | 'shaft' | 'stairs';
   /** The fit check's reason for a piece placed in it. */
-  reason: 'over the open-to-sky void' | 'inside a shaft';
+  reason: 'over the open-to-sky void' | 'inside a shaft' | 'on the stairs';
   poly: Vec2[];
 }
 
 /**
  * The core spaces that are closed: the voids (open to the sky), the shafts and EB panels, and
  * the lifts without a car (no room of their own). The plan's outline fills them, so they must
- * be solids. Staircases and the lift cars stay open.
+ * be solids. A staircase is closed but for the floor at its door (its flights and mid landing are
+ * solid, see stairFlights' `solid`); the lift cars stay open.
  */
 export function closedCore(plan: Plan): ClosedSpace[] {
   return plan.core
-    .filter((o) => o.kind !== 'stair' && !(o.kind === 'lift' && plan.rooms.some((r) => r.id === o.id)))
-    .map((o) =>
-      o.kind === 'void'
+    .filter((o) => !(o.kind === 'lift' && plan.rooms.some((r) => r.id === o.id)))
+    .map((o): ClosedSpace => {
+      if (o.kind === 'stair') {
+        const s = stairFlights(o.poly, plan.ceiling, o.door).solid;
+        const poly = [v(s.x0, s.z0), v(s.x1, s.z0), v(s.x1, s.z1), v(s.x0, s.z1)];
+        return { id: o.id, name: 'stairs', reason: 'on the stairs', poly };
+      }
+      return o.kind === 'void'
         ? { id: o.id, name: 'open-to-sky void', reason: 'over the open-to-sky void', poly: o.poly }
-        : { id: o.id, name: 'shaft', reason: 'inside a shaft', poly: o.poly },
-    );
+        : { id: o.id, name: 'shaft', reason: 'inside a shaft', poly: o.poly };
+    });
 }
 
 /** The middle of the lift lobby (the centre of its bounding box). */

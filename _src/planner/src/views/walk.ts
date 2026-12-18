@@ -14,7 +14,7 @@ import { PointerLockControls } from 'three/addons/controls/PointerLockControls.j
 import { EYE_H } from '../plan/constants';
 import type { Plan, Vec2 } from '../plan/types';
 import { WALK_PICK, type ViewRig, type WalkPickDetail } from './views';
-import { resolveMove, walkBase, walkBump, walkStart, withSolids } from './walkCollision';
+import { doorWalkedInto, resolveMove, walkBase, walkStart, withSolids } from './walkCollision';
 
 const M = 1 / 1000;
 /** Walking and hurrying speeds, mm/s. */
@@ -261,14 +261,12 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
     const step = speed * dt;
     const delta = { x: (fwd.x * f - fwd.z * s) * step, z: (fwd.z * f + fwd.x * s) * step };
     const next = resolveMove(pos, delta, world);
-    if (Math.hypot(next.x - pos.x, next.z - pos.z) < step / 2) {
-      const id = walkBump(next, delta, leaves.filter((l) => !l.open));
-      if (id && !opts.onDoor) showDoorHint();
-      else if (id && opts.onDoor && (id !== lastDoor.id || now - lastDoor.at > DOOR_AGAIN_MS)) {
-        // walking into a closed door opens it
-        lastDoor = { id, at: now };
-        opts.onDoor(id);
-      }
+    // walking into a closed door (stopped or deflected by its leaf) opens it
+    const id = doorWalkedInto(pos, delta, next, leaves.filter((l) => !l.open));
+    if (id && !opts.onDoor) showDoorHint();
+    else if (id && opts.onDoor && (id !== lastDoor.id || now - lastDoor.at > DOOR_AGAIN_MS)) {
+      lastDoor = { id, at: now };
+      opts.onDoor(id);
     }
     if (next.x === pos.x && next.z === pos.z) return;
     pos = next;

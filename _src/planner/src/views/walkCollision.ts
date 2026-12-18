@@ -201,3 +201,20 @@ export function walkBump(pos: Vec2, delta: Vec2, leaves: { id: string; poly: Vec
   const probe = { x: pos.x + (delta.x / len) * DOOR_PROBE, z: pos.z + (delta.z / len) * DOOR_PROBE };
   return leaves.find((l) => blocked(probe, walkWorld([l.poly], []), r))?.id ?? null;
 }
+
+/** A move that gets less than this share of its length along its own direction was stopped or deflected. */
+const BUMP_PROGRESS = 0.7;
+
+/**
+ * The closed leaf one held-key move walked into, or null: the move from `pos` by `delta` ended at
+ * `next` (resolveMove). It counts only when the move was stopped or deflected (it got less than
+ * 0.7 of its length along its own direction), and then only for the leaf just ahead of it, so an
+ * oblique approach opens the door on contact and a walk along the wall past it does not.
+ */
+export function doorWalkedInto(pos: Vec2, delta: Vec2, next: Vec2, leaves: { id: string; poly: Vec2[] }[], r = WALK_RADIUS): string | null {
+  const len = Math.hypot(delta.x, delta.z);
+  if (len < 1e-6) return null;
+  const progress = ((next.x - pos.x) * delta.x + (next.z - pos.z) * delta.z) / len;
+  if (progress >= BUMP_PROGRESS * len) return null;
+  return walkBump(next, delta, leaves, r);
+}

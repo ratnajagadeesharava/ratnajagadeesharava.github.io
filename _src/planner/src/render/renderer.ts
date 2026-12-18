@@ -11,7 +11,6 @@ import {
   type Camera,
 } from 'three/webgpu';
 import type { Plan } from '../plan/types';
-import { FLOOR } from '../plan/floor';
 import { createOrbit, createTop, type FramingRig, type View, type ViewControls, type ViewRig } from '../views/views';
 import { flatBounds } from '../views/startFlat';
 import { createLights, setInterior, setSunShadows } from './lights';
@@ -91,7 +90,7 @@ function themeBackground(): Color {
 }
 
 /** Creates the renderer, scene, lights and views. Null when the browser has neither WebGPU nor WebGL2. */
-export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = FLOOR): Promise<Viewer | null> {
+export async function createViewer(canvas: HTMLCanvasElement, plan: Plan): Promise<Viewer | null> {
   const forceWebGL = new URLSearchParams(location.search).has('webgl');
   if (!('gpu' in navigator) && !hasWebGL2()) return null;
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { UNIT8 } from '../src/plan/unit8';
 import { flatOutline, pointInPolygon, wallFootprints } from '../src/plan/derive';
-import { blocked, resolveMove, walkStart, walkBump, walkWorld, WALK_RADIUS, withSolids } from '../src/views/walkCollision';
+import { blocked, doorWalkedInto, resolveMove, walkStart, walkBump, walkWorld, WALK_RADIUS, withSolids } from '../src/views/walkCollision';
 import { doorHinge } from '../src/fit/fronts';
 import { leafSolid } from '../src/play/doorState';
 import type { Vec2 } from '../src/plan/types';
@@ -109,4 +109,38 @@ describe('walking into a closed door', () => {
   it('says nothing while walking freely', () => {
     expect(walkBump(front, { x: h.closed.x * 100, z: h.closed.z * 100 }, leaves)).toBeNull();
   });
+  /**
+   * Held-key moves of 23 mm (1.4 m/s at 60 fps) along `dir` from `from`: the step a door is
+   * reported on, and the first step a solid deflected (null when none).
+   */
+  const holdKey = (from: Vec2, dir: Vec2, steps = 200) => {
+    let p = resolveMove(from, { x: 0, z: 0 }, world);
+    let touched: number | null = null;
+    for (let i = 0; i < steps; i++) {
+      const delta = { x: dir.x * 23, z: dir.z * 23 };
+      const next = resolveMove(p, delta, world);
+      if (touched === null && Math.hypot(next.x - p.x - delta.x, next.z - p.z - delta.z) > 1) touched = i;
+      const id = doorWalkedInto(p, delta, next, leaves);
+      if (id) return { id, at: i, touched };
+      p = next;
+    }
+    return { id: null, at: -1, touched };
+  };
+  /** A unit direction `deg` off the wall line, into the door, heading along the wall by `side`. */
+  const oblique = (deg: number, side: 1 | -1): Vec2 => {
+    const a = (deg * Math.PI) / 180;
+    return { x: -h.open.x * Math.sin(a) + side * h.closed.x * Math.cos(a), z: -h.open.z * Math.sin(a) + side * h.closed.z * Math.cos(a) };
+  };
+
+  for (const deg of [50, 60, 65, 70]) {
+    for (const side of [1, -1] as const) {
+      it(`an oblique approach (${deg}° to the wall, ${side > 0 ? 'one way' : 'the other'}) opens it on contact`, () => {
+        const dir = oblique(deg, side);
+        const r = holdKey({ x: mid.x - dir.x * 700, z: mid.z - dir.z * 700 }, dir);
+        expect(r.id).toBe('door-bed1');
+        // at the first deflected step or the next, not after sliding along the leaf
+        expect(r.at - r.touched!).toBeLessThanOrEqual(1);
+      });
+    }
+  }
 });

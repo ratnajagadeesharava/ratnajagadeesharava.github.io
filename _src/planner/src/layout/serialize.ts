@@ -1,5 +1,4 @@
 import type { FloorFinish, Plan, RoomId } from '../plan/types';
-import { FLOOR } from '../plan/floor';
 import { DEFAULT_CEILING, defaultLayout, faceIds } from './defaults';
 import { FRONT_SHAPES, MAX_ROUTES, MAX_ROUTE_NAME } from './types';
 import type { Front, Layout, Material, Piece, Route, Shape } from './types';
@@ -176,10 +175,9 @@ function repairLayout(x: unknown, notes: Notes, plan: Plan): Layout | null {
 
 /**
  * Repairs per field; null only when the input is not an object. Migrates version-less and version 1
- * input to version 2. Wall colours and floors are kept for the plan's faces and rooms (the whole floor
- * unless a page runs on another plan).
+ * input to version 2. Wall colours and floors are kept for the plan's faces and rooms (the page's plan).
  */
-export function validateLayout(x: unknown, plan: Plan = FLOOR): Layout | null {
+export function validateLayout(x: unknown, plan: Plan): Layout | null {
   return repairLayout(x, { repaired: [] }, plan);
 }
 
@@ -187,7 +185,7 @@ export function exportLayout(l: Layout): Blob {
   return new Blob([JSON.stringify(l, null, 2)], { type: 'application/json' });
 }
 
-export function importLayout(text: string, plan: Plan = FLOOR): Layout | null {
+export function importLayout(text: string, plan: Plan): Layout | null {
   try {
     return validateLayout(JSON.parse(text), plan);
   } catch {
@@ -208,7 +206,7 @@ function fresh(plan: Plan): Library {
   return { active: l.name, layouts: { [l.name]: l } };
 }
 
-export function loadLibrary(storage: Storage, plan: Plan = FLOOR, key = LIBRARY_KEY): { lib: Library; warning: string | null } {
+export function loadLibrary(storage: Storage, plan: Plan, key = LIBRARY_KEY): { lib: Library; warning: string | null } {
   let raw: string | null;
   try {
     raw = storage.getItem(key);

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FLOOR } from '../src/plan/floor';
 import { defaultLayout } from '../src/layout/defaults';
 import { createStore, type Store } from '../src/layout/store';
 import type { Piece } from '../src/layout/types';
@@ -45,7 +46,7 @@ describe('Selected form', () => {
   let panel: { update(): void };
 
   beforeEach(() => {
-    store = createStore({ ...defaultLayout(), units: 'metric', pieces: [piece({ id: 'a', name: 'A', w: 2000 }), piece({ id: 'b', name: 'B', w: 1500 })] });
+    store = createStore({ ...defaultLayout('Plan A', FLOOR), units: 'metric', pieces: [piece({ id: 'a', name: 'A', w: 2000 }), piece({ id: 'b', name: 'B', w: 1500 })] });
     pointer = fakePointer();
     root = document.createElement('div') as unknown as FakeElement;
     panel = mountSelected(root as unknown as HTMLElement, { store, pointer });
@@ -130,7 +131,7 @@ describe('form limits agree with what a saved plan keeps', () => {
   it('every value the form accepts survives a save and load unchanged', () => {
     const max = { name: 'X', shape: 'lshape' as const, w: 12000, d: 12000, h: 5000, elevation: 5000, color: '#888888', arm: { w: 12000, d: 12000 } };
     const p = { ...piece({}), ...max };
-    const back = importLayout(JSON.stringify({ ...defaultLayout(), pieces: [p] }));
+    const back = importLayout(JSON.stringify({ ...defaultLayout('Plan A', FLOOR), pieces: [p] }), FLOOR);
     expect(back?.pieces[0]).toMatchObject(max);
   });
 
@@ -172,7 +173,7 @@ describe('Selected form: material, lamp and front', () => {
   const frontRow = () => root.all().find((e) => e.classList.contains('front-row'))!;
 
   function mount(p: Piece): void {
-    store = createStore({ ...defaultLayout(), units: 'metric', pieces: [p] });
+    store = createStore({ ...defaultLayout('Plan A', FLOOR), units: 'metric', pieces: [p] });
     pointer = fakePointer();
     root = document.createElement('div') as unknown as FakeElement;
     panel = mountSelected(root as unknown as HTMLElement, { store, pointer });

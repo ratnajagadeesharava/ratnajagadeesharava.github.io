@@ -126,7 +126,8 @@ export class FakeElement extends EventTarget {
     doc.activeElement = null;
     const changed = this.focusValue !== null && this.focusValue !== this.value;
     this.focusValue = null;
-    if (changed) this.dispatchEvent(new Event('change'));
+    // a select fires change when picked, not again on blur
+    if (changed && this.tagName !== 'SELECT') this.dispatchEvent(new Event('change'));
   }
   /** Types into the field like a user: focuses, replaces the text, fires input. */
   type(text: string) {

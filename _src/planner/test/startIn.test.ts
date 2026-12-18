@@ -123,6 +123,19 @@ describe('the Start in control', () => {
     expect(picks).toEqual(['f3']);
   });
 
+  it('after a pick the select lets go of focus, so arrow keys walk again', () => {
+    const host = document.createElement('div') as unknown as FakeElement;
+    const picks: string[] = [];
+    mountStartIn(host as unknown as HTMLElement, { flats, value: 8, storage: memStorage(), onPick: (id) => picks.push(id) });
+    const select = fieldByLabel(host, 'Start in');
+    select.focus();
+    expect(document.activeElement).toBe(select);
+    select.value = '5';
+    select.dispatchEvent(new Event('change'));
+    expect(picks).toEqual(['f5']);
+    expect(document.activeElement).not.toBe(select);
+  });
+
   it('a storage that refuses does not stop the move', () => {
     const host = document.createElement('div') as unknown as FakeElement;
     const picks: string[] = [];

@@ -1,6 +1,5 @@
 import type { FloorFinish, Plan } from '../plan/types';
 import { wallFaces } from '../plan/derive';
-import { FLOOR } from '../plan/floor';
 import type { Layout } from './types';
 
 export const DEFAULT_WALL = '#f4f1ea';
@@ -22,11 +21,8 @@ export function faceIds(plan: Plan): ReadonlySet<string> {
   return s;
 }
 
-/** Every wall face of the floor (the owner's flat keeps its ids, so older layouts still apply). */
-export const FACE_IDS: ReadonlySet<string> = faceIds(FLOOR);
-
-/** A fresh layout for `plan` (the whole floor unless another page runs on another plan). */
-export function defaultLayout(name = 'Plan A', plan: Plan = FLOOR): Layout {
+/** A fresh layout for `plan` (the page passes its own plan). */
+export function defaultLayout(name: string, plan: Plan): Layout {
   const wallColors: Record<string, string> = {};
   for (const id of faceIds(plan)) wallColors[id] = DEFAULT_WALL;
   const floors: Layout['floors'] = {};

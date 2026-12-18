@@ -45,6 +45,8 @@ export function mountStartIn(host: HTMLElement, o: StartInOptions): { root: HTML
       /* storage refused: the choice lasts this visit */
     }
     o.onPick(f.id);
+    // let go of focus, so the arrow keys walk again instead of changing the flat
+    select.blur();
   });
   root.append(label, select);
   root.hidden = sorted.length <= 1;

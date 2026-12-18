@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FLOOR } from '../src/plan/floor';
 import { OrthographicCamera } from 'three/webgpu';
 import { attachPointer, type Pointer } from '../src/interact/pointer';
 import { buildFitWorld } from '../src/fit/fit';
@@ -72,7 +73,7 @@ beforeEach(() => {
   controls = { enabled: true };
   view = 'top';
   const viewer = { dom: canvas, camera: () => cam, controls: () => controls, view: () => view, requestRender() {} } as unknown as Viewer;
-  store = createStore({ ...defaultLayout(), pieces: [sofa] });
+  store = createStore({ ...defaultLayout('Plan A', FLOOR), pieces: [sofa] });
   const furniture = { pickPiece: (ev: { clientX: number; clientY: number }) => (Math.abs(ev.clientX - 500) < 100 && Math.abs(ev.clientY - 500) < 45 ? 'sofa' : null) } as Furniture;
   const overlays = { showFit() {}, refreshAll() {} } as unknown as Overlays;
   toggled = [];

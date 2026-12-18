@@ -86,6 +86,30 @@ describe('stair flights', () => {
     const t = s.flights[0]!.treads[0]!;
     expect(t.x1 - t.x0).toBeCloseTo(280, 6);
   });
+  const short = rect(0, 0, 2400, 3000);
+  it('the solid part is every tread and the mid landing, leaving at least 900 mm of floor at the door end', () => {
+    for (const [poly, door] of [
+      [stair.poly, undefined],
+      [short, undefined],
+      [rect(0, 0, 3300, 5700), { a: { x: 3300, z: 5000 }, b: { x: 3300, z: 5700 } }],
+    ] as const) {
+      const s = stairFlights([...poly], CEILING, door);
+      const inSolid = (r: { x0: number; x1: number; z0: number; z1: number }) =>
+        r.x0 >= s.solid.x0 - 1e-6 && r.x1 <= s.solid.x1 + 1e-6 && r.z0 >= s.solid.z0 - 1e-6 && r.z1 <= s.solid.z1 + 1e-6;
+      // every tread past the 900 mm of floor (in a short well the first may be under it)
+      for (const f of s.flights) for (const t of f.treads) if (poly !== short) expect(inSolid(t)).toBe(true);
+      expect(inSolid(s.landing)).toBe(true);
+      // the floor left at the floor end (the door end when there is a door) is >= 900 deep
+      const xs = poly.map((p) => p.x);
+      const zs = poly.map((p) => p.z);
+      const floorDepth = Math.max(s.solid.x0 - Math.min(...xs), Math.max(...xs) - s.solid.x1, s.solid.z0 - Math.min(...zs), Math.max(...zs) - s.solid.z1);
+      expect(floorDepth).toBeGreaterThanOrEqual(900);
+    }
+    // with a door at the high end, the floor is left there
+    const s = stairFlights(rect(0, 0, 3300, 5700), CEILING, { a: { x: 3300, z: 5000 }, b: { x: 3300, z: 5700 } });
+    expect(5700 - s.solid.z1).toBeGreaterThanOrEqual(900);
+    expect(s.solid.z0).toBe(0);
+  });
 });
 
 describe('shaft access door edge', () => {

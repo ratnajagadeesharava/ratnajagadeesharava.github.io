@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FLOOR } from '../src/plan/floor';
 import { OrthographicCamera, Scene } from 'three/webgpu';
 import { UNIT8 } from '../src/plan/unit8';
 import { buildFitWorld, type FitWorld } from '../src/fit/fit';
@@ -446,7 +447,7 @@ const pieceA: Piece = {
 
 function setup(pieces: Piece[] = [pieceA], extra: Partial<Parameters<typeof createDrive>[0]> = {}) {
   const stub = viewerStub();
-  const store = createStore({ ...defaultLayout(), pieces });
+  const store = createStore({ ...defaultLayout('Plan A', FLOOR), pieces });
   const win = new EventTarget();
   const hud = { textContent: '', hidden: true } as unknown as HTMLElement;
   let enabledPointer = true;
@@ -516,11 +517,11 @@ describe('createDrive', () => {
     expect(s.drive.body().key).toBe('person');
     // reset (layout switch) without A also falls back
     s.drive.carry('A');
-    s.store.reset({ ...defaultLayout(), pieces: [] });
+    s.store.reset({ ...defaultLayout('Plan A', FLOOR), pieces: [] });
     expect(s.drive.body().key).toBe('person');
     // undo of the add that made A
     const s2 = setup();
-    s2.store.reset({ ...defaultLayout(), pieces: [] });
+    s2.store.reset({ ...defaultLayout('Plan A', FLOOR), pieces: [] });
     s2.store.set({ ...s2.store.get(), pieces: [pieceA] });
     s2.drive.carry('A');
     s2.store.undo();

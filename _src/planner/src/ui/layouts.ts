@@ -149,8 +149,8 @@ export interface LayoutsContext {
   library: Library;
   /** Where banners go (the stage, over the view). */
   bannerHost: HTMLElement;
-  /** The plan new and imported layouts are made for (default: the whole floor). */
-  plan?: Plan;
+  /** The plan new and imported layouts are made for (the page's plan). */
+  plan: Plan;
   /** The localStorage key the library is saved under (default: the floor page's). */
   storageKey?: string;
   /** A line at the foot of the section (the floor page links to the F006 page here). */
@@ -249,13 +249,16 @@ export function mountLayouts(ctx: LayoutsContext): HTMLDetailsElement {
     const f = file.files?.[0];
     file.value = '';
     if (!f) return;
-    const l = await (await io()).readLayoutFile(f, plan);
+    const m = await io();
+    const l = await m.readLayoutFile(f, plan);
     if (!l) {
       say(NOT_A_LAYOUT);
       return;
     }
-    commit(addLayout(lib, l, l.name), true);
-    say(`Imported as ${lib.active}`);
+    // pieces that stand outside this plan (a file from the other page) are left out, and named
+    const { layout, dropped } = m.dropOutside(l, plan);
+    commit(addLayout(lib, layout, layout.name), true);
+    say(m.importedNote(lib.active, dropped));
   });
 
   const shotBtn = btn('Screenshot', 'Save the current view as a PNG at twice the resolution', async () => {
