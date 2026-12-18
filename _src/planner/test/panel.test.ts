@@ -7,7 +7,8 @@ import { UNIT8 } from '../src/plan/unit8';
 import { polygonArea, roomArea, wallFaces } from '../src/plan/derive';
 import { defaultLayout, DEFAULT_WALL } from '../src/layout/defaults';
 import type { Piece } from '../src/layout/types';
-import { footprintArea, formatArea, roomOfPiece, roomsSignature, roomStats } from '../src/ui/rooms';
+import { buildRoomGroups, footprintArea, formatArea, groupRoomsByFlat, roomOfPiece, roomsSignature, roomStats } from '../src/ui/rooms';
+import type { Plan, Room } from '../src/plan/types';
 import { facesInRoom, pushRecent, RECENT_MAX, shellChanges } from '../src/ui/paint';
 import { measureCorners, snapToCorner, SNAP_MM } from '../src/interact/measure';
 import { parseField } from '../src/ui/fields';
@@ -249,5 +250,64 @@ describe('Drive section (review)', () => {
     } finally {
       console.error = err;
     }
+  });
+});
+
+/** A tiny building: the owner's flat (8), flats 3 and 1 (listed out of order), a corridor room. */
+function flatsPlan(): Plan {
+  const sq = (x: number): Room['poly'] => [
+    { x, z: 0 }, { x: x + 1000, z: 0 }, { x: x + 1000, z: 1000 }, { x, z: 1000 },
+  ];
+  const room = (id: string, flat: string | null, x: number): Room => ({
+    id, name: id, label: null, poly: sq(x), floor: 'tile', flat,
+  });
+  return {
+    ...UNIT8,
+    rooms: [
+      room('f3-bed', 'f3', 3000), room('own-living', 'own', 0), room('hall', null, 9000),
+      room('f1-bed', 'f1', 5000), room('own-bed', 'own', 1000), room('f3-kitchen', 'f3', 4000),
+    ],
+    flats: [
+      { id: 'f3', number: 3, poly: sq(3000), entry: 'd3' },
+      { id: 'own', number: 8, poly: sq(0), entry: 'd8' },
+      { id: 'f1', number: 1, poly: sq(5000), entry: 'd1' },
+    ],
+  };
+}
+
+describe('groupRoomsByFlat', () => {
+  it('owner first, then flats by number, then the corridor and core', () => {
+    const g = groupRoomsByFlat(flatsPlan());
+    expect(g.map((x) => x.title)).toEqual(['Flat 8 (yours)', 'Flat 1', 'Flat 3', 'Corridor and core']);
+    expect(g[0]!.rooms.map((r) => r.id)).toEqual(['own-living', 'own-bed']);
+    expect(g[2]!.rooms.map((r) => r.id)).toEqual(['f3-bed', 'f3-kitchen']);
+    expect(g[3]!.rooms.map((r) => r.id)).toEqual(['hall']);
+  });
+
+  it('with only UNIT8 there is one group, Flat 8 (yours), holding every room', () => {
+    const g = groupRoomsByFlat(UNIT8);
+    expect(g.map((x) => x.title)).toEqual(['Flat 8 (yours)']);
+    expect(g[0]!.rooms).toEqual(UNIT8.rooms);
+  });
+});
+
+describe('room groups in the rooms list', () => {
+  beforeEach(() => void installFakeDom());
+  afterEach(() => uninstallFakeDom());
+
+  it('one <details> per flat, only the owner\'s open', () => {
+    const p = flatsPlan();
+    const list = buildRoomGroups(p, roomStats(p, defaultLayout()), 'metric', () => {}) as unknown as FakeElement;
+    const groups = list.all().filter((e) => e.tagName === 'DETAILS');
+    expect(groups.length).toBe(4);
+    expect(groups.map((d) => d.getAttribute('open') !== null)).toEqual([true, false, false, false]);
+    expect(groups[0]!.querySelector('summary')!.textContent).toBe('Flat 8 (yours)');
+  });
+
+  it('UNIT8 alone: a single open group', () => {
+    const list = buildRoomGroups(UNIT8, roomStats(UNIT8, defaultLayout()), 'metric', () => {}) as unknown as FakeElement;
+    const groups = list.all().filter((e) => e.tagName === 'DETAILS');
+    expect(groups.length).toBe(1);
+    expect(groups[0]!.getAttribute('open')).not.toBeNull();
   });
 });

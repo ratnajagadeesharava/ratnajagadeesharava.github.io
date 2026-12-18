@@ -12,6 +12,7 @@
 import { CircleGeometry, Color, Group, Mesh, MeshBasicNodeMaterial, PointLight, type Object3D, type Scene } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Layout, Piece } from '../layout/types';
+import { pointInPolygon } from '../plan/derive';
 import type { Plan, Room, Vec2 } from '../plan/types';
 import { CEILING_LIGHT_K, MAX_POINT_LIGHTS } from '../play/constants';
 import { setGlow } from './furniture';
@@ -103,6 +104,36 @@ function roomCentre(r: Room): Vec2 {
 /** Rooms with a ceiling light: every room but the balcony, which is open to the sky. */
 function litRooms(plan: Plan): Room[] {
   return plan.rooms.filter((r) => r.id !== 'balcony');
+}
+
+const isBalcony = (r: Room): boolean => /balcon/i.test(r.id) || /balcon/i.test(r.name);
+
+/**
+ * The rooms to light around point `p`: first those of the flat containing p (or the nearest
+ * flat), nearest first, then the other rooms nearest first by centre distance; balconies never;
+ * at most `max`.
+ */
+export function litRoomsNear(plan: Plan, p: Vec2, max: number): Room[] {
+  const d = (r: Room): number => {
+    const c = roomCentre(r);
+    return Math.hypot(c.x - p.x, c.z - p.z);
+  };
+  const cands = plan.rooms.filter((r) => !isBalcony(r)).map((r) => ({ r, d: d(r) }));
+  let flat = plan.flats.find((f) => pointInPolygon(p, f.poly))?.id ?? null;
+  if (flat === null) {
+    let best = Infinity;
+    for (const c of cands) {
+      if (c.r.flat !== null && c.d < best) {
+        best = c.d;
+        flat = c.r.flat;
+      }
+    }
+  }
+  const mine = (r: Room) => flat !== null && r.flat === flat;
+  return cands
+    .sort((a, b) => Number(mine(b.r)) - Number(mine(a.r)) || a.d - b.d)
+    .slice(0, Math.max(0, max))
+    .map((c) => c.r);
 }
 
 /** The lamps that get a light: the slots left after the rooms, in layout order. */

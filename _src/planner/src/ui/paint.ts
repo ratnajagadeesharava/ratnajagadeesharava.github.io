@@ -23,6 +23,7 @@ import type { Furniture } from '../render/furniture';
 import type { Measure } from '../interact/measure';
 import { WALK_PICK, type WalkPickDetail } from '../views/views';
 import { el, uid } from './dom';
+import { groupRoomsByFlat } from './rooms';
 
 export const RECENT_MAX = 8;
 const RECENT_KEY = 'planner.recentColours';
@@ -352,9 +353,19 @@ export function mountFloors(root: HTMLElement, ctx: { store: Store; plan: Plan }
       if (preview || cur().tint !== tint.value) put({ ...cur(), tint: tint.value }, true);
       preview = false;
     });
-    root.append(el('div', { class: 'floor-row' }, [el('label', { for: selId }, [r.name]), finish, tint]));
-    return { r, finish, tint, cur };
+    const row = el('div', { class: 'floor-row' }, [el('label', { for: selId }, [r.name]), finish, tint]);
+    return { r, row, finish, tint, cur };
   });
+  // one collapsible group per flat, the owner's open
+  const rowOf = new Map(rows.map((x) => [x.r.id, x.row]));
+  for (const g of groupRoomsByFlat(plan)) {
+    root.append(
+      el('details', { class: 'room-group', open: g.title.endsWith('(yours)') }, [
+        el('summary', {}, [g.title]),
+        el('div', { class: 'floor-group' }, g.rooms.flatMap((r) => rowOf.get(r.id) ?? [])),
+      ]),
+    );
+  }
 
   function update(): void {
     for (const row of rows) {

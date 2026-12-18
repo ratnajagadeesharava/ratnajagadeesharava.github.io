@@ -715,6 +715,26 @@ body {
   gap: 8px;
 }
 
+.room-group {
+  margin-bottom: 8px;
+}
+
+.room-group > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 0;
+}
+
+.room-group > .rooms,
+.room-group > .floor-group {
+  margin-top: 6px;
+}
+
+.floor-group {
+  display: grid;
+  gap: 6px;
+}
+
 .room {
   padding: 8px 10px;
   background: var(--bg-card);

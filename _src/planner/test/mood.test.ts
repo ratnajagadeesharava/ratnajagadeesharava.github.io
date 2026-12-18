@@ -3,7 +3,10 @@ import { PointLight, Scene } from 'three/webgpu';
 import { UNIT8 } from '../src/plan/unit8';
 import { defaultLayout } from '../src/layout/defaults';
 import type { Layout, Piece } from '../src/layout/types';
-import { applyMood, loadMood, saveMood } from '../src/render/mood';
+import { applyMood, litRoomsNear, loadMood, saveMood } from '../src/render/mood';
+import { createLights, fitSunShadow } from '../src/render/lights';
+import type { Plan, Room } from '../src/plan/types';
+import { DirectionalLight } from 'three/webgpu';
 import { MAX_POINT_LIGHTS } from '../src/play/constants';
 
 function memStorage(): Storage {
@@ -102,5 +105,67 @@ describe('applyMood', () => {
     // a lamp's light sits at its top
     const top = lights.find((l) => l.userData.pieceId === 'lamp0')!;
     expect(top.position.y).toBeCloseTo(1.5, 6);
+  });
+});
+
+/** Flat 3 (4 rooms incl. a balcony), the owner's flat (2 rooms), a corridor room, laid out along x. */
+function buildingPlan(): Plan {
+  const room = (id: string, flat: string | null, x: number, w = 1000): Room => ({
+    id, name: id, label: null, floor: 'tile', flat,
+    poly: [{ x, z: 0 }, { x: x + w, z: 0 }, { x: x + w, z: 1000 }, { x, z: 1000 }],
+  });
+  const rooms = [
+    room('own-living', 'own', 0), room('own-bed', 'own', 1000),
+    room('hall', null, 2000),
+    room('f3-bed', 'f3', 3000), room('f3-kitchen', 'f3', 4000), room('f3-bath', 'f3', 5000), room('f3-balcony', 'f3', 6000),
+  ];
+  const poly = (x0: number, x1: number) => [{ x: x0, z: 0 }, { x: x1, z: 0 }, { x: x1, z: 1000 }, { x: x0, z: 1000 }];
+  return {
+    ...UNIT8, rooms,
+    flats: [
+      { id: 'own', number: 8, poly: poly(0, 2000), entry: 'd8' },
+      { id: 'f3', number: 3, poly: poly(3000, 7000), entry: 'd3' },
+    ],
+  };
+}
+
+describe('litRoomsNear', () => {
+  const plan = buildingPlan();
+  it('lists the flat containing the point first, balconies excluded', () => {
+    const r = litRoomsNear(plan, { x: 3500, z: 500 }, 12).map((x) => x.id);
+    expect(r.slice(0, 3)).toEqual(['f3-bed', 'f3-kitchen', 'f3-bath']);
+    expect(r).not.toContain('f3-balcony');
+    // then the nearest others by centre distance
+    expect(r.slice(3)).toEqual(['hall', 'own-bed', 'own-living']);
+  });
+  it('never returns more than max, and flat 3 fills the slots before the owner\'s flat', () => {
+    const r = litRoomsNear(plan, { x: 3500, z: 500 }, 3).map((x) => x.id);
+    expect(r).toEqual(['f3-bed', 'f3-kitchen', 'f3-bath']);
+    expect(litRoomsNear(plan, { x: 3500, z: 500 }, 2).length).toBe(2);
+    expect(litRoomsNear(plan, { x: 3500, z: 500 }, MAX_POINT_LIGHTS).length).toBeLessThanOrEqual(MAX_POINT_LIGHTS);
+  });
+  it('outside every flat it uses the nearest flat', () => {
+    const r = litRoomsNear(plan, { x: 7800, z: 500 }, 3).map((x) => x.id);
+    expect(r[0]).toBe('f3-bath');
+    expect(r.slice().sort()).toEqual(['f3-bath', 'f3-bed', 'f3-kitchen']);
+  });
+  it('UNIT8 alone: everything but the balcony, up to max', () => {
+    const r = litRoomsNear(UNIT8, { x: 3000, z: 3000 }, 100).map((x) => x.id);
+    expect(r).not.toContain('balcony');
+    expect(r.length).toBe(UNIT8.rooms.length - 1);
+  });
+});
+
+describe('fitSunShadow', () => {
+  it('fits the shadow camera and aim to the given bounds', () => {
+    const scene = new Scene();
+    createLights(scene, 'low', { minX: 0, maxX: 10, minZ: 0, maxZ: 10 }, () => {});
+    const sun = scene.children.find((o) => (o as DirectionalLight).isDirectionalLight) as DirectionalLight;
+    fitSunShadow({ minX: 20, maxX: 24, minZ: 30, maxZ: 33 });
+    const half = 2.5 + 0.5; // half the 4 x 3 diagonal, plus the margin
+    expect(sun.shadow.camera.right).toBeCloseTo(half);
+    expect(sun.shadow.camera.left).toBeCloseTo(-half);
+    expect(sun.target.position.x).toBeCloseTo(22);
+    expect(sun.target.position.z).toBeCloseTo(31.5);
   });
 });

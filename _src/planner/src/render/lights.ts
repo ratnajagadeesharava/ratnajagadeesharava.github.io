@@ -56,7 +56,6 @@ let onChange: () => void = () => {};
  */
 export function createLights(scene: Scene, tier: Tier, b: Bounds, changed: () => void): void {
   onChange = changed;
-  center = { x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 };
 
   const day = LOOKS.day;
   hemi = new HemisphereLight(day.out.sky, day.out.ground, day.out.hemi);
@@ -70,9 +69,15 @@ export function createLights(scene: Scene, tier: Tier, b: Bounds, changed: () =>
   sun.shadow.radius = tier === 'high' ? 6 : 4;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.02;
-  // the sun keeps a fixed distance from the centre, so a half-diagonal box covers the flat at any angle
+  fitShadowCamera(sun, b);
+  scene.add(sun, sun.target);
+}
+
+function fitShadowCamera(s: DirectionalLight, b: Bounds): void {
+  center = { x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 };
+  // the sun keeps a fixed distance from the centre, so a half-diagonal box covers the area at any angle
   const half = Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + 0.5;
-  const cam = sun.shadow.camera;
+  const cam = s.shadow.camera;
   cam.left = -half;
   cam.right = half;
   cam.top = half;
@@ -80,8 +85,14 @@ export function createLights(scene: Scene, tier: Tier, b: Bounds, changed: () =>
   cam.near = 1;
   cam.far = SUN_DISTANCE + half + 4;
   cam.updateProjectionMatrix();
-  sun.target.position.set(center.x, 0, center.z);
-  scene.add(sun, sun.target);
+  s.target.position.set(center.x, 0, center.z);
+}
+
+/** Refits the sun's shadow camera and aim to `b` (the flat you are in), keeping the sun angle. */
+export function fitSunShadow(b: Bounds): void {
+  if (!sun) return;
+  fitShadowCamera(sun, b);
+  setSun(sunAngle);
 }
 
 /** Turns the sun around the flat. 0° shines from +x; angles turn towards +z (clockwise on the plan). */

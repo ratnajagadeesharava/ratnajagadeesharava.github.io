@@ -4,10 +4,27 @@
  */
 import { FLOOR_COVERING_MAX_H, pieceFootprints } from '../fit/fit';
 import { pointInPolygon, polygonArea, roomArea } from '../plan/derive';
-import type { Plan, RoomId } from '../plan/types';
+import type { Plan, Room, RoomId } from '../plan/types';
 import type { Layout, Piece } from '../layout/types';
 import type { Units } from '../units/length';
 import { el } from './dom';
+
+const CORE_TITLE = 'Corridor and core';
+
+/**
+ * Rooms by flat: the owner's flat first ("Flat 8 (yours)"), then the others by number, then the
+ * shared corridor and core. Empty groups are left out.
+ */
+export function groupRoomsByFlat(plan: Plan): { title: string; rooms: Room[] }[] {
+  const flats = [...plan.flats].sort((a, b) => (a.id === 'own' ? -1 : b.id === 'own' ? 1 : a.number - b.number));
+  const known = new Set(flats.map((f) => f.id));
+  const out = flats.map((f) => ({
+    title: f.id === 'own' ? `Flat ${f.number} (yours)` : `Flat ${f.number}`,
+    rooms: plan.rooms.filter((r) => r.flat === f.id),
+  }));
+  out.push({ title: CORE_TITLE, rooms: plan.rooms.filter((r) => r.flat === null || !known.has(r.flat)) });
+  return out.filter((g) => g.rooms.length > 0);
+}
 
 const MM2_PER_SQFT = 304.8 * 304.8;
 
@@ -84,7 +101,7 @@ export function renderRooms(
   if (shown.get(root) !== sig) {
     const active = typeof document !== 'undefined' ? document.activeElement : null;
     const focusId = active instanceof HTMLElement && root.contains(active) ? (active.dataset.piece ?? null) : null;
-    build(root, stats, layout.units, onPick);
+    build(root, plan, stats, layout.units, onPick);
     shown.set(root, sig);
     if (focusId) root.querySelector<HTMLElement>(`[data-piece="${CSS.escape(focusId)}"]`)?.focus();
   }
@@ -94,28 +111,57 @@ export function renderRooms(
   }
 }
 
-function build(root: HTMLElement, stats: RoomStat[], units: Units, onPick: (pieceId: string) => void): void {
-  const items = stats.map((s) => {
-    const pieces = s.pieces.length
-      ? el(
-          'ul',
-          { class: 'room-pieces' },
-          s.pieces.map((p) =>
-            el('li', {}, [
-              el('button', { type: 'button', class: 'linkish', 'data-piece': p.id, onclick: () => onPick(p.id) }, [
-                el('span', { class: 'swatch', style: `background:${p.color}` }),
-                p.name || 'Piece',
-              ]),
-            ]),
-          ),
-        )
-      : null;
-    return el('li', { class: 'room' }, [
-      el('div', { class: 'room-head' }, [el('strong', {}, [s.name])]),
-      el('div', { class: 'room-area' }, [formatArea(s.area, units)]),
-      el('div', { class: 'room-free' }, [`Free ${formatArea(s.free, units)}`]),
-      pieces,
+/** One collapsible <details> per flat (the owner's open), each with its rooms' cards. */
+export function buildRoomGroups(
+  plan: Plan,
+  stats: RoomStat[],
+  units: Units,
+  onPick: (pieceId: string) => void,
+  wasOpen?: Map<string, boolean>,
+): HTMLElement {
+  const byId = new Map(stats.map((s) => [s.id, s]));
+  const groups = groupRoomsByFlat(plan).map((g) => {
+    const items = g.rooms.flatMap((r) => {
+      const s = byId.get(r.id);
+      return s ? [roomItem(s, units, onPick)] : [];
+    });
+    const open = wasOpen?.get(g.title) ?? g.title.endsWith('(yours)');
+    return el('details', { class: 'room-group', open }, [
+      el('summary', {}, [g.title]),
+      el('ul', { class: 'rooms' }, items),
     ]);
   });
-  root.replaceChildren(el('ul', { class: 'rooms' }, items));
+  return el('div', { class: 'room-groups' }, groups);
+}
+
+function build(root: HTMLElement, plan: Plan, stats: RoomStat[], units: Units, onPick: (pieceId: string) => void): void {
+  // keep the groups the visitor opened or closed across a rebuild
+  const wasOpen = new Map<string, boolean>();
+  for (const d of root.querySelectorAll<HTMLDetailsElement>('details.room-group')) {
+    wasOpen.set(d.querySelector('summary')?.textContent ?? '', d.open);
+  }
+  root.replaceChildren(buildRoomGroups(plan, stats, units, onPick, wasOpen));
+}
+
+function roomItem(s: RoomStat, units: Units, onPick: (pieceId: string) => void): HTMLElement {
+  const pieces = s.pieces.length
+    ? el(
+        'ul',
+        { class: 'room-pieces' },
+        s.pieces.map((p) =>
+          el('li', {}, [
+            el('button', { type: 'button', class: 'linkish', 'data-piece': p.id, onclick: () => onPick(p.id) }, [
+              el('span', { class: 'swatch', style: `background:${p.color}` }),
+              p.name || 'Piece',
+            ]),
+          ]),
+        ),
+      )
+    : null;
+  return el('li', { class: 'room' }, [
+    el('div', { class: 'room-head' }, [el('strong', {}, [s.name])]),
+    el('div', { class: 'room-area' }, [formatArea(s.area, units)]),
+    el('div', { class: 'room-free' }, [`Free ${formatArea(s.free, units)}`]),
+    pieces,
+  ]);
 }
