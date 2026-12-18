@@ -74,12 +74,29 @@ export function createFloorLabels(
   for (const f of plan.flats) add(f.label ?? `Flat ${f.number}`, f.poly, false);
   if (plan.flats.length !== 1) for (const o of plan.core) add(o.name, o.poly, true);
 
+  // the viewport size, read once and then on resize (not every frame)
+  let w = viewer.dom.clientWidth;
+  let h = viewer.dom.clientHeight;
+  const ro =
+    typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(() => {
+          w = viewer.dom.clientWidth;
+          h = viewer.dom.clientHeight;
+        });
+  ro?.observe(viewer.dom);
+  /** What the labels were last placed for: view, size and the camera's matrices. */
+  let last = '';
+  const opacity = new Map<Label, string>();
+
   return {
     update() {
-      const walk = viewer.view() === 'walk';
-      const w = viewer.dom.clientWidth;
-      const h = viewer.dom.clientHeight;
+      const view = viewer.view();
       const cam = viewer.camera();
+      const key = `${view}|${w}|${h}|${cam.matrixWorld.elements.join(',')}|${cam.projectionMatrix.elements.join(',')}`;
+      if (key === last) return;
+      last = key;
+      const walk = view === 'walk';
       for (const l of labels) {
         if (walk) {
           l.el.hidden = true;
@@ -88,10 +105,15 @@ export function createFloorLabels(
         placeLabel(l.el, l.at, cam, w, h);
         const sw = screenWidth(l.poly, plan.ceiling, cam, w);
         const o = Math.min(1, Math.max(0, (sw - l.gone) / (l.full - l.gone)));
-        l.el.style.opacity = o === 1 ? '1' : o === 0 ? '0' : o.toFixed(2);
+        const text = o === 1 ? '1' : o === 0 ? '0' : o.toFixed(2);
+        if (opacity.get(l) !== text) {
+          opacity.set(l, text);
+          l.el.style.opacity = text;
+        }
       }
     },
     dispose() {
+      ro?.disconnect();
       layer.remove();
     },
   };

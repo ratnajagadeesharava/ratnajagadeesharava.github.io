@@ -133,7 +133,7 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = FLOOR
   const bounds = planBounds(plan);
   createLights(scene, tier, bounds, requestRender);
 
-  const framing: FramingRig[] = [createTop(canvas, bounds), createOrbit(canvas, bounds)];
+  const framing: FramingRig[] = [createTop(canvas, bounds), createOrbit(canvas, bounds, plan.ceiling)];
   const rigs: Partial<Record<View, ViewRig>> = { top: framing[0], orbit: framing[1] };
   let view: View = 'orbit';
   let active: ViewRig = rigs.orbit!;

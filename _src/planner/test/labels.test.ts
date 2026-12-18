@@ -149,4 +149,40 @@ describe('floor labels', () => {
     createFloorLabels(viewer, plain, root as unknown as HTMLElement);
     expect(spans().map((s) => s.textContent)).toEqual(['Flat 6']);
   });
+
+  it('writes nothing when the camera, view and size have not changed', () => {
+    const l = createFloorLabels(viewer, floorPlan(), root as unknown as HTMLElement);
+    l.update();
+    const flat1 = spans().find((s) => s.textContent === 'Flat 1')!;
+    flat1.style.transform = 'untouched';
+    flat1.style.opacity = 'untouched';
+    l.update();
+    expect(flat1.style.transform).toBe('untouched');
+    expect(flat1.style.opacity).toBe('untouched');
+    // a moved camera places them again
+    cam = topCam(41);
+    l.update();
+    expect(flat1.style.transform).toMatch(/^translate\(/);
+  });
+
+  it('reads the viewport size once, not every frame', () => {
+    let reads = 0;
+    const dom = {
+      get clientWidth() {
+        reads++;
+        return 800;
+      },
+      get clientHeight() {
+        reads++;
+        return 800;
+      },
+    } as HTMLCanvasElement;
+    const l = createFloorLabels({ ...viewer, dom }, floorPlan(), root as unknown as HTMLElement);
+    const first = reads;
+    for (let i = 0; i < 5; i++) {
+      cam = topCam(40 + i);
+      l.update();
+    }
+    expect(reads).toBe(first);
+  });
 });

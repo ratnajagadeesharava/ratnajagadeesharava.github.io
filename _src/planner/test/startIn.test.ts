@@ -182,4 +182,19 @@ describe('Orbit frames the start-in flat', () => {
     expect(most).toBeLessThanOrEqual(1 / 1.1);
     expect(most).toBeGreaterThan(0.7);
   });
+
+  it("keeps a taller plan's wall tops in view (its own ceiling, not the default)", () => {
+    const tall = 6000;
+    const rig = createOrbit(dom(), planBounds(FLOOR), tall);
+    rig.resize(500, 1000);
+    const b = flatBounds(FLOOR, flats.find((x) => x.number === 3)!.id);
+    rig.frame(b);
+    const cam = rig.camera as PerspectiveCamera;
+    cam.updateMatrixWorld();
+    for (const x of [b.minX, b.maxX])
+      for (const z of [b.minZ, b.maxZ]) {
+        const p = new Vector3(x, tall / 1000, z).project(cam);
+        expect(Math.max(Math.abs(p.x), Math.abs(p.y))).toBeLessThanOrEqual(1 / 1.1);
+      }
+  });
 });

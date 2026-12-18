@@ -86,7 +86,8 @@ export function createTop(dom: HTMLElement, b: Bounds): FramingRig & { controls:
 }
 
 /** Perspective orbit around the flat's centre, damped, never below 85° from vertical. */
-export function createOrbit(dom: HTMLElement, b: Bounds): FramingRig & { controls: OrbitControls } {
+/** `ceiling` (mm) is how high the framed flat's walls stand, so their tops are kept in view too. */
+export function createOrbit(dom: HTMLElement, b: Bounds, ceiling: number = CEILING): FramingRig & { controls: OrbitControls } {
   const c = centre(b);
   const cam = new PerspectiveCamera(50, 1, 0.05, 200);
   const diag = Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ);
@@ -128,7 +129,7 @@ export function createOrbit(dom: HTMLElement, b: Bounds): FramingRig & { control
     let d = 0;
     for (const px of [x.minX, x.maxX])
       for (const pz of [x.minZ, x.maxZ])
-        for (const py of [0, CEILING / 1000]) {
+        for (const py of [0, ceiling / 1000]) {
           q.set(px - xc.x, py, pz - xc.z);
           const back = q.dot(w);
           d = Math.max(d, back + (ORBIT_MARGIN * Math.abs(q.dot(right))) / tanH, back + (ORBIT_MARGIN * Math.abs(q.dot(up))) / tanV);

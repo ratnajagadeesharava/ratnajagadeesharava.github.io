@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BoxGeometry, Mesh, MeshBasicNodeMaterial, OrthographicCamera, type Object3D } from 'three/webgpu';
+import { BoxGeometry, type InstancedMesh, Mesh, MeshBasicNodeMaterial, OrthographicCamera, type Object3D } from 'three/webgpu';
+import { FLOOR } from '../src/plan/floor';
 import { UNIT8 } from '../src/plan/unit8';
 import { doorHinge } from '../src/fit/fronts';
 import { createDoorState } from '../src/play/doorState';
@@ -115,3 +116,66 @@ function setupOutside() {
   attachWalkDoorPick(stage, viewer, () => 'door-master', (id) => toggled.push(id));
   return { stage, toggled };
 }
+
+describe('door leaves drawn as instances', () => {
+  const instanced = (root: Object3D) => {
+    const out: InstancedMesh[] = [];
+    root.traverse((o) => {
+      if ((o as Mesh).isMesh) out.push(o as InstancedMesh);
+    });
+    return out;
+  };
+
+  it('the whole floor draws its leaves in a few instanced meshes that cast shadows', () => {
+    const doors = createDoorState(FLOOR);
+    const leaves = createDoorLeaves(topViewer(), FLOOR, doors);
+    const ms = instanced(leaves.root);
+    expect(doors.ids().length).toBeGreaterThan(40);
+    expect(ms.length).toBeLessThanOrEqual(8);
+    for (const m of ms) {
+      expect(m.isInstancedMesh).toBe(true);
+      expect(m.castShadow && m.receiveShadow).toBe(true);
+    }
+    expect(ms.reduce((s, m) => s + m.count, 0)).toBe(doors.ids().length);
+  });
+
+  it("a leaf's instance matrix follows its door angle", () => {
+    const doors = createDoorState(UNIT8);
+    const leaves = createDoorLeaves(topViewer(), UNIT8, doors);
+    const dir = () => {
+      const m = leaves.matrixOf('door-master')!;
+      const e = m.elements;
+      return { x: e[0]!, z: e[2]!, px: e[12]!, pz: e[14]! };
+    };
+    const closed = dir();
+    expect(closed.x).toBeCloseTo(h.closed.x, 6);
+    expect(closed.z).toBeCloseTo(h.closed.z, 6);
+    expect(closed.px).toBeCloseTo(h.hinge.x * M, 6);
+    expect(closed.pz).toBeCloseTo(h.hinge.z * M, 6);
+    doors.toggle('door-master', []);
+    doors.tick(1000);
+    leaves.sync();
+    const a = (doors.angle('door-master') * Math.PI) / 180;
+    expect(a).toBeGreaterThan(1);
+    const open = dir();
+    expect(open.x).toBeCloseTo(Math.cos(a) * h.closed.x + Math.sin(a) * h.open.x, 6);
+    expect(open.z).toBeCloseTo(Math.cos(a) * h.closed.z + Math.sin(a) * h.open.z, 6);
+  });
+
+  it('picks an open leaf where it now stands, not where it was closed', () => {
+    const doors = createDoorState(UNIT8);
+    const leaves = createDoorLeaves(topViewer(), UNIT8, doors);
+    doors.toggle('door-master', []);
+    doors.tick(1000);
+    leaves.sync();
+    leaves.root.updateMatrixWorld(true);
+    // the closed leaf's middle is now empty
+    expect(leaves.pick({ clientX: 500, clientY: 500 })).toBeNull();
+    // the middle of the open leaf, on screen: 100 px per metre, plan z down the screen
+    const a = (doors.angle('door-master') * Math.PI) / 180;
+    const ux = Math.cos(a) * h.closed.x + Math.sin(a) * h.open.x;
+    const uz = Math.cos(a) * h.closed.z + Math.sin(a) * h.open.z;
+    const p = { x: h.hinge.x + (ux * h.width) / 2, z: h.hinge.z + (uz * h.width) / 2 };
+    expect(leaves.pick({ clientX: 500 + (p.x - mid.x) / 10, clientY: 500 + (p.z - mid.z) / 10 })).toBe('door-master');
+  });
+});

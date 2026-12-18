@@ -361,7 +361,8 @@ export function buildShell(plan: Plan, layout: Layout, onChange: () => void = ()
   const colorAttr = walls.geometry.getAttribute('color') as BufferAttribute;
   const tmp = new Color();
 
-  // ---- floors: one mesh per finish and tint (a handful for the whole floor, not one per room)
+  // ---- floors: one mesh per finish and tint (a handful for the whole floor, not one per room).
+  // The count grows with each distinct finish / tint pair painted (one draw each).
   const groups = new Map<string, Mesh<BufferGeometry, MeshStandardNodeMaterial>>();
   const roomFloor = new Map<RoomId, { finish: FloorFinish; tint: string }>();
   const roomGeo = new Map<RoomId, BufferGeometry>();

@@ -148,4 +148,26 @@ describe('buildShell on FLOOR', () => {
     expect(floorMeshes(shell.root).length).toBe(before.length);
     expect(floorMeshes(shell.root).find((m) => (m.userData.rooms as string[]).includes('master'))).toBe(wood);
   });
+
+  it("a room alone in its group that only changes tint is retinted in place, not rebuilt", () => {
+    const shell = buildShell(FLOOR, defaultLayout('A', FLOOR));
+    shell.setFloor('master', 'marble', '#123456');
+    const own = floorMeshes(shell.root).find((m) => (m.userData.rooms as string[]).includes('master'))!;
+    const geo = own.geometry;
+    const mat = own.material as MeshStandardNodeMaterial;
+    const count = floorMeshes(shell.root).length;
+    shell.setFloor('master', 'marble', '#654321');
+    const now = floorMeshes(shell.root).find((m) => (m.userData.rooms as string[]).includes('master'))!;
+    expect(now).toBe(own);
+    expect(now.geometry).toBe(geo);
+    expect(now.material).toBe(mat);
+    expect(now.name).toBe('floors:marble:#654321');
+    expect(floorMeshes(shell.root).length).toBe(count);
+    const tint = (mat.userData as { tint: { value: Color } }).tint.value;
+    expect(tint.getHexString()).toBe(new Color('#654321').getHexString());
+    // and a later room with that finish and tint joins it
+    shell.setFloor('kitchen', 'marble', '#654321');
+    expect(now.userData.rooms).toEqual(expect.arrayContaining(['master', 'kitchen']));
+    expect(floorMeshes(shell.root).length).toBe(count);
+  });
 });
