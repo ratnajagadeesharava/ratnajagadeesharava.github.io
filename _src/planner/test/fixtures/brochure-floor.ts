@@ -1,5 +1,6 @@
 /**
- * The complete floor around the flat, as a context shell (lazy-loaded; public).
+ * The retired context shell's floor (once src/context/floor.ts), kept as a test fixture only:
+ * floorFlats.test.ts checks the placed flats against its walls.
  *
  * Calibrated from the brochure's typical-floor plan by the flat's method: the brochure's walls are read
  * off the image at 16 px per foot (19.05 mm per px), the same scale the flat was calibrated at,
@@ -19,11 +20,28 @@
  * - Areas name where a point is (another flat, the corridor, a stairwell, the lift lobby, a
  *   lift); flats carry a key, and only a local, git-ignored file maps keys to numbers.
  */
-import type { ContextArea, ContextShell } from './types';
-import { CEILING, DOOR_H, DOOR_MAIN, EXT_WALL, INT_WALL } from '../plan/constants';
-import type { Opening, Vec2, Wall } from '../plan/types';
-import { UNIT8 } from '../plan/unit8';
-import { LIFT_CAR, LIFT_DOOR_H, LIFT_DOOR_W } from '../play/constants';
+import { CEILING, DOOR_H, DOOR_MAIN, EXT_WALL, INT_WALL } from '../../src/plan/constants';
+import type { Opening, Vec2, Wall } from '../../src/plan/types';
+import { UNIT8 } from '../../src/plan/unit8';
+import { LIFT_CAR, LIFT_DOOR_H, LIFT_DOOR_W } from '../../src/play/constants';
+
+/** A named part of the floor (the retired where-am-I areas). */
+interface ContextArea {
+  kind: 'flat' | 'corridor' | 'lobby' | 'stair' | 'lift';
+  key?: string;
+  poly: Vec2[];
+}
+
+interface ContextShell {
+  marker: 'FLOOR_CONTEXT_V1';
+  walls: Wall[];
+  openings: Opening[];
+  floors: Vec2[][];
+  areas: ContextArea[];
+  lifts: { id: string; car: Vec2[]; door: { a: Vec2; b: Vec2 } }[];
+  lobby: Vec2;
+  mainDoorOutside: Vec2;
+}
 
 const K = 19.05;
 const OX = 919.5;

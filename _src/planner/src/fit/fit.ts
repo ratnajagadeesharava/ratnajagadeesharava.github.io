@@ -4,6 +4,7 @@ import { doorSwings, flatOutline, wallFootprints } from '../plan/derive';
 import { DOOR_H, TIGHT } from '../plan/constants';
 import { convexOverlap, pointInPolygon, rayPolygon } from './geometry';
 import { frontZones } from './fronts';
+import { closedCore, type ClosedSpace } from '../plan/floor/core';
 import { FLOOR_COVERING_MAX_H, pieceFootprints, toWorld } from './footprint';
 
 export { FLOOR_COVERING_MAX_H, pieceFootprints };
@@ -23,6 +24,8 @@ export interface FitWorld {
   swings: { id: string; room: RoomId; poly: Vec2[] }[];
   obstacles: Obstacle[];
   outline: Vec2[];
+  /** Closed core spaces (voids, shafts): the outline fills them, so they are solids. */
+  closed?: ClosedSpace[];
 }
 
 const RAY_MAX = 20000;
@@ -38,6 +41,7 @@ export function buildFitWorld(plan: Plan): FitWorld {
     swings: doorSwings(plan),
     obstacles: plan.obstacles,
     outline: flatOutline(plan),
+    closed: closedCore(plan),
   };
 }
 
@@ -65,6 +69,7 @@ export interface Solid {
 export function collectSolids(world: FitWorld, pieces: Piece[], opts: { exclude?: string; swings?: boolean; openFronts?: Set<string> } = {}): Solid[] {
   const out: Solid[] = [];
   for (const w of world.walls) out.push({ name: 'wall', kind: 'wall', polys: [w.poly], lo: -WALL_TOP, hi: WALL_TOP });
+  for (const c of world.closed ?? []) out.push({ name: c.name, kind: 'wall', polys: [c.poly], lo: -WALL_TOP, hi: WALL_TOP });
   for (const o of world.obstacles)
     out.push({ name: OBSTACLE_NAME[o.kind], kind: 'obstacle', polys: [o.poly], lo: 0, hi: Math.max(o.height, THIN) });
   if (opts.swings)
@@ -123,6 +128,13 @@ export function checkPiece(
   if (feet.some((f) => f.some((v) => !pointInPolygon(v, world.outline)))) {
     state = 'hit';
     reason = 'outside the flat';
+  }
+  if (state === 'ok') {
+    const c = world.closed?.find((x) => feet.some((f) => convexOverlap(f, x.poly)));
+    if (c) {
+      state = 'hit';
+      reason = c.reason;
+    }
   }
   if (state === 'ok') {
     for (const e of solids) if (e.kind === 'wall' && hits(e)) { state = 'hit'; reason = 'hits wall'; break; }

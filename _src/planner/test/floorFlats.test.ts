@@ -5,7 +5,7 @@ import { pointInPolygon, wallFaces } from '../src/plan/derive';
 import { placeFlat } from '../src/plan/floor/place';
 import { FLAT1, FLAT4, FLAT5 } from '../src/plan/floor/large';
 import { FLAT2, FLAT3, FLAT6, FLAT7 } from '../src/plan/floor/small';
-import FLOOR_CONTEXT from '../src/context/floor';
+import FLOOR_CONTEXT from './fixtures/brochure-floor';
 
 const K = 19.05;
 const bbox = (poly: Vec2[]) => {

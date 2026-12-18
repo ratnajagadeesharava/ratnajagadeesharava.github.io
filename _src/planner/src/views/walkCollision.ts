@@ -1,9 +1,11 @@
 /**
  * Walk-mode collision, in plan millimetres: the walker is a circle that may not overlap a
- * solid (wall footprints, fixed obstacles) and must stay inside the flat's outline. A blocked
+ * solid (wall footprints, fixed obstacles, closed core spaces) and must stay inside the plan's outline. A blocked
  * move slides along whatever it hits. Pure, so it is unit-tested; only walk.ts imports it.
  */
 import { pointInPolygon } from '../fit/geometry';
+import { flatOutline, wallFootprints } from '../plan/derive';
+import { closedCore } from '../plan/floor/core';
 import type { Plan, Vec2 } from '../plan/types';
 
 /** The walker's radius (mm). */
@@ -38,6 +40,19 @@ export function walkWorld(solids: Vec2[][], outline: Vec2[]): WalkWorld {
     })),
     outline,
   };
+}
+
+/**
+ * The plan's walk world: its walls, its fixed obstacles that stand up, and its closed core spaces
+ * (voids, shafts: the outline fills them), inside the plan's outline. Leaves come on top.
+ */
+export function walkBase(plan: Plan): WalkWorld {
+  const solids = [
+    ...wallFootprints(plan).map((w) => w.poly),
+    ...plan.obstacles.filter((o) => o.height > 0).map((o) => o.poly),
+    ...closedCore(plan).map((c) => c.poly),
+  ];
+  return walkWorld(solids, flatOutline(plan));
 }
 
 /** The same world plus more solids (closed door leaves); the base world is not changed. */
@@ -129,16 +144,16 @@ export function walkStart(plan: Plan): { pos: Vec2; yaw: number } {
   return { pos, yaw };
 }
 
-/** How far ahead (mm) doorInWay looks along the attempted move. */
+/** How far ahead (mm) walkBump looks along the attempted move. */
 const DOOR_PROBE = 30;
 
 /**
- * True when a door leaf is what stops a move: a circle a little further along `delta` from
- * `pos` would overlap one of `leaves`. Walk uses it to say how to open the door.
+ * The door leaf a move walks into: the id of the first of `leaves` (the closed ones) that a
+ * circle a little further along `delta` from `pos` would overlap, or null. Walk opens it.
  */
-export function doorInWay(pos: Vec2, delta: Vec2, leaves: Vec2[][], r = WALK_RADIUS): boolean {
+export function walkBump(pos: Vec2, delta: Vec2, leaves: { id: string; poly: Vec2[] }[], r = WALK_RADIUS): string | null {
   const len = Math.hypot(delta.x, delta.z);
-  if (!leaves.length || len < 1e-6) return false;
+  if (!leaves.length || len < 1e-6) return null;
   const probe = { x: pos.x + (delta.x / len) * DOOR_PROBE, z: pos.z + (delta.z / len) * DOOR_PROBE };
-  return blocked(probe, walkWorld(leaves, []), r);
+  return leaves.find((l) => blocked(probe, walkWorld([l.poly], []), r))?.id ?? null;
 }

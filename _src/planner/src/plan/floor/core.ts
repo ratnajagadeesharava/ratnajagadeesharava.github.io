@@ -278,6 +278,31 @@ export function liftOf(plan: Plan, id: string): Lift | null {
   return { id: o.id, car: o.poly, door: o.door };
 }
 
+/** A closed core space: nobody walks, drives or puts a piece in it. */
+export interface ClosedSpace {
+  id: string;
+  /** As a solid's name (what the car is stuck at). */
+  name: 'open-to-sky void' | 'shaft';
+  /** The fit check's reason for a piece placed in it. */
+  reason: 'over the open-to-sky void' | 'inside a shaft';
+  poly: Vec2[];
+}
+
+/**
+ * The core spaces that are closed: the voids (open to the sky), the shafts and EB panels, and
+ * the lifts without a car (no room of their own). The plan's outline fills them, so they must
+ * be solids. Staircases and the lift cars stay open.
+ */
+export function closedCore(plan: Plan): ClosedSpace[] {
+  return plan.core
+    .filter((o) => o.kind !== 'stair' && !(o.kind === 'lift' && plan.rooms.some((r) => r.id === o.id)))
+    .map((o) =>
+      o.kind === 'void'
+        ? { id: o.id, name: 'open-to-sky void', reason: 'over the open-to-sky void', poly: o.poly }
+        : { id: o.id, name: 'shaft', reason: 'inside a shaft', poly: o.poly },
+    );
+}
+
 /** The middle of the lift lobby (the centre of its bounding box). */
 export function lobbyPoint(plan: Plan): Vec2 {
   const r = plan.rooms.find((x) => x.id === 'core-lobby');

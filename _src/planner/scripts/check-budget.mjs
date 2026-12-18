@@ -1,8 +1,8 @@
-// Gzip budget check for a build: node scripts/check-budget.mjs [outDir] [--allow-local]
+// Gzip budget check for a build: node scripts/check-budget.mjs [outDir]
 // outDir is relative to _src/planner (default: the public build in <repo>/planner).
-// Without --allow-local it also fails if any output file carries the local flat numbers (the
-// name flat-labels) or, when the git-ignored reference/forbidden.txt is present, any of its
-// terms: those never ship in the public build. (The complete floor itself is public.)
+// It also fails if any output file carries, when the git-ignored reference/forbidden.txt is
+// present, any of its terms: those never ship in the public build. (The whole floor and its
+// flat numbers are public.)
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 const WARN = 350 * 1024;
 const FAIL = 450 * 1024;
 const args = process.argv.slice(2);
-const allowLocal = args.includes('--allow-local');
 const dirArg = args.find((a) => !a.startsWith('--'));
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = dirArg ? resolve(root, dirArg) : resolve(root, '../../planner');
@@ -38,22 +37,21 @@ const files = [];
   }
 })(out);
 
-// ---- leak check: the local flat numbers and the forbidden terms never ship in the public build
+// ---- leak check: the forbidden terms never ship in the public build
 const forbiddenFile = resolve(root, 'reference/forbidden.txt');
 const forbidden = existsSync(forbiddenFile)
   ? readFileSync(forbiddenFile, 'utf8').split(/\r?\n/).map((t) => t.trim().toLowerCase()).filter(Boolean)
   : [];
-const LEAKS = ['flat-labels', ...forbidden];
 const leaked = files.filter((f) => {
   const text = readFileSync(join(out, f)).toString('latin1').toLowerCase();
-  return LEAKS.some((m) => text.includes(m) || f.toLowerCase().includes(m));
+  return forbidden.some((m) => text.includes(m) || f.toLowerCase().includes(m));
 });
-if (allowLocal) console.log(`local labels: allowed (${leaked.length} file(s) carry them)`);
-else if (leaked.length) {
+if (leaked.length) {
   // the files only: the terms themselves are never printed
-  console.error(`FAIL: local-only labels or terms leaked into the build: ${leaked.join(', ')}`);
+  console.error(`FAIL: forbidden terms leaked into the build: ${leaked.join(', ')}`);
   process.exit(1);
-} else console.log(`leak check: OK (no local labels${forbidden.length ? ' or forbidden terms' : ''} in the build)`);
+} else if (forbidden.length) console.log('leak check: OK (no forbidden terms in the build)');
+else console.log('leak check: skipped (no reference/forbidden.txt here)');
 
 const gz = (f) => gzipSync(readFileSync(join(out, f)), { level: 9 }).length;
 const kb = (n) => (n / 1024).toFixed(1).padStart(7) + ' KB';

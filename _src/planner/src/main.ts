@@ -2,7 +2,8 @@ import './styles.css';
 import { Vector3 } from 'three/webgpu';
 import { loadLibrary } from './layout/serialize';
 import { createStore } from './layout/store';
-import { UNIT8 } from './plan/unit8';
+import { FLOOR } from './plan/floor';
+import { LOBBY_LIFT, liftOf } from './plan/floor/core';
 import { createViewer } from './render/renderer';
 import { setSun } from './render/lights';
 import { buildShell } from './render/shell';
@@ -17,14 +18,12 @@ import { buildFitWorld } from './fit/fit';
 import type { Piece } from './layout/types';
 import { applyMood, loadMood, saveMood, syncMoodPieces, type Mood } from './render/mood';
 import { attachWalkDoorPick, createDoorLeaves } from './render/doors';
-import { createDoorState, nearestDoor, roomName } from './play/doorState';
+import { createDoorState, leafSolid, nearestDoor, roomName } from './play/doorState';
 import { createFrontState } from './play/frontState';
 import { DOOR_H } from './plan/constants';
 import { doorHinge } from './fit/fronts';
 import type { Drive } from './play/drive';
 import type { Routes } from './play/routes';
-import type { ContextWorld } from './context/types';
-import type { FlatLabels } from './context/load';
 import { mountWhereLabel } from './ui/whereAmI';
 import { mountNavDock } from './ui/navDock';
 
@@ -63,9 +62,12 @@ function browserStorage(): Storage {
   }
 }
 
-async function main(): Promise<void> {
+/** The plan the app runs on (one place, so another page can boot the same app with another plan). */
+const PLAN = FLOOR;
+
+async function main(plan = PLAN): Promise<void> {
   const canvas = document.getElementById('view') as HTMLCanvasElement | null;
-  const viewer = canvas ? await createViewer(canvas, UNIT8) : null;
+  const viewer = canvas ? await createViewer(canvas, plan) : null;
   if (!viewer) {
     showMessage(NO_3D);
     return;
@@ -76,38 +78,18 @@ async function main(): Promise<void> {
   const store = createStore(lib.layouts[lib.active]!);
   const stage = viewer.dom.parentElement ?? document.body;
   if (warning) showBanner(stage, warning);
-  const shell = buildShell(UNIT8, store.get(), viewer.requestRender);
+  const shell = buildShell(plan, store.get(), viewer.requestRender);
   viewer.scene.add(shell.root);
   setSun(store.get().sunAngle);
 
-  const world = buildFitWorld(UNIT8);
-
-  // ---- the complete floor (lazy chunks): the corridor, the other flats, the lifts and stairs
-  let context: ContextWorld | null = null;
-  let flatLabels: FlatLabels = {};
-  try {
-    const [{ loadContext, loadFlatLabels }, { contextWorld }, { buildContextShell }] = await Promise.all([
-      import('./context/load'),
-      import('./context/world'),
-      import('./context/shell'),
-    ]);
-    const s = await loadContext();
-    context = contextWorld(s, UNIT8);
-    viewer.scene.add(buildContextShell(s).root);
-    // the real shell replaces the neighbouring footprints
-    shell.setContextVisible(false);
-    // Walk crosses the whole floor: the floor's walls, and no flat outline
-    viewer.setWalkWorld({ solids: context.solids.flatMap((x) => x.polys), outline: false });
-    flatLabels = await loadFlatLabels();
-  } catch (err) {
-    console.error('planner: the complete floor did not load', err);
-  }
+  // the plan's walls, doors, fittings and closed core spaces, inside its outline
+  const world = buildFitWorld(plan);
   const furniture = createFurniture(viewer);
 
   // ---- looks: Day / Evening (kept apart from layouts, not part of undo)
   let mood: Mood = loadMood(storage);
   const moodSubs = new Set<(m: Mood) => void>();
-  const moodCtx = () => ({ scene: viewer.scene, plan: UNIT8, layout: store.get(), requestRender: viewer.requestRender, renderer: viewer.renderer });
+  const moodCtx = () => ({ scene: viewer.scene, plan, layout: store.get(), requestRender: viewer.requestRender, renderer: viewer.renderer });
   const moodControl: MoodControl = {
     get: () => mood,
     set(m) {
@@ -122,12 +104,18 @@ async function main(): Promise<void> {
   applyMood(mood, moodCtx());
 
   // ---- doors and fronts: session state, animated under a viewer hold
-  const doors = createDoorState(UNIT8, viewer);
+  const doors = createDoorState(plan, viewer);
   const fronts = createFrontState(viewer);
   // pieces (and their open fronts) and the walls hide a leaf behind them from the pointer
-  const leaves = createDoorLeaves(viewer, UNIT8, doors, () => [shell.walls, ...furniture.root.children]);
+  const leaves = createDoorLeaves(viewer, plan, doors, () => [shell.walls, ...furniture.root.children]);
   // Walk collides with every leaf, fully open ones too (they stand in the room)
-  const syncWalkLeaves = () => viewer.setWalkSolids(doors.leaves(UNIT8).flatMap((s) => s.polys));
+  const syncWalkLeaves = () =>
+    viewer.setWalkLeaves(
+      doors.ids().flatMap((id) => {
+        const s = leafSolid(plan, id, doors.angle(id));
+        return s ? [{ id, poly: s.polys[0]!, open: doors.open(id) }] : [];
+      }),
+    );
   syncWalkLeaves();
   viewer.scene.add(leaves.root);
   viewer.onFrame((dt) => {
@@ -156,20 +144,22 @@ async function main(): Promise<void> {
   };
   const labelRoot = viewer.dom.parentElement ?? document.body;
   const overlays = createOverlays(viewer, world, store.get, labelRoot);
-  const measure = createMeasure(viewer, UNIT8, store, labelRoot);
+  const measure = createMeasure(viewer, plan, store, labelRoot);
   viewer.scene.add(furniture.root, overlays.root, measure.root);
   const toggleDoor = (id: string) => {
     const { stoppedAt, blocker } = doors.toggle(id, store.get().pieces);
     if (stoppedAt === null) return;
-    const h = doorHinge(UNIT8, id);
+    const h = doorHinge(plan, id);
     const at = h ? { x: h.hinge.x + (h.open.x * h.width) / 2, z: h.hinge.z + (h.open.z * h.width) / 2, y: DOOR_H } : { x: 0, z: 0, y: DOOR_H };
-    overlays.flash(`${roomName(UNIT8, id)} door can only open ${stoppedAt}°`, at, blocker ? [blocker] : []);
+    overlays.flash(`${roomName(plan, id)} door can only open ${stoppedAt}°`, at, blocker ? [blocker] : []);
   };
+  // in Walk, walking into a closed door opens it (or flashes how far it can open)
+  viewer.onWalkDoor(toggleDoor);
   // a leaf held short by the drive car says so, as one held by a piece does
   doors.onStop((id, a) => {
-    const h = doorHinge(UNIT8, id);
+    const h = doorHinge(plan, id);
     const at = h ? { x: h.hinge.x + (h.open.x * h.width) / 2, z: h.hinge.z + (h.open.z * h.width) / 2, y: DOOR_H } : { x: 0, z: 0, y: DOOR_H };
-    overlays.flash(`${roomName(UNIT8, id)} door stops at the car (${Math.round(a)}°)`, at, []);
+    overlays.flash(`${roomName(plan, id)} door stops at the car (${Math.round(a)}°)`, at, []);
   });
   attachWalkDoorPick(stage, viewer, leaves.pick, toggleDoor);
   const pointer = attachPointer({ viewer, store, world, furniture, overlays, doors: { pick: leaves.pick, toggle: toggleDoor } });
@@ -195,7 +185,7 @@ async function main(): Promise<void> {
   stage.append(driveHud, driveSay);
   let drive: Drive | null = null;
   // where-am-I, top centre: the walker's room in Walk, the car's while driving
-  const where = mountWhereLabel(stage, UNIT8, () => context?.shell.areas ?? [], () => flatLabels);
+  const where = mountWhereLabel(stage, plan);
   // after every drawn frame: the walker or the car moved, or the view changed
   viewer.onRender(() => {
     if (viewer.view() === 'walk') {
@@ -218,7 +208,6 @@ async function main(): Promise<void> {
           fronts,
           hud: driveHud,
           announce: driveSay,
-          context,
           // while driving, a click on a leaf opens or closes that door
           pickDoor: leaves.pick,
           toggleDoor,
@@ -235,7 +224,7 @@ async function main(): Promise<void> {
   let routesLoading: Promise<Routes> | null = null;
   const loadRoutes = (body: HTMLElement) =>
     (routesLoading ??= Promise.all([driveControl.load(), import('./play/routes')]).then(
-      ([d, m]) => (routes = m.createRoutes({ viewer, store, world, drive: d, doors, fronts, panel: body, pointer, beforePick: measure.clear, context })),
+      ([d, m]) => (routes = m.createRoutes({ viewer, store, world, drive: d, doors, fronts, panel: body, pointer, beforePick: measure.clear })),
     ));
   /** Opens (builds) the Routes section; a failed load says so there and can be tried again. */
   const openRoutes = (body: HTMLElement): Promise<Routes | null> =>
@@ -248,7 +237,8 @@ async function main(): Promise<void> {
       body.replaceChildren(msg);
       return null;
     });
-  const movingDay = context
+  // Moving day needs a lift car to start in
+  const movingDay = liftOf(plan, LOBBY_LIFT)
     ? (body: HTMLElement, id: string) =>
         void openRoutes(body).then((r) => r?.movingDay(id).catch((err: unknown) => console.error('planner: moving day failed', err)))
     : undefined;
@@ -322,7 +312,7 @@ async function main(): Promise<void> {
       const cam = viewer.camera();
       const fwd = new Vector3();
       cam.getWorldDirection(fwd);
-      const id = nearestDoor(UNIT8, { x: cam.position.x * 1000, z: cam.position.z * 1000 }, { x: fwd.x, z: fwd.z });
+      const id = nearestDoor(plan, { x: cam.position.x * 1000, z: cam.position.z * 1000 }, { x: fwd.x, z: fwd.z });
       if (id) toggleDoor(id);
     }
   });
@@ -375,7 +365,6 @@ async function main(): Promise<void> {
       get routes() {
         return routes;
       },
-      context,
     };
     console.info(`planner: ${viewer.isWebGPU ? 'WebGPU' : 'WebGL2'} backend, ${viewer.tier} tier`);
   }

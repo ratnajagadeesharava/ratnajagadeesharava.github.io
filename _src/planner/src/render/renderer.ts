@@ -10,13 +10,13 @@ import {
   WebGPURenderer,
   type Camera,
 } from 'three/webgpu';
-import type { Plan, Vec2 } from '../plan/types';
-import { UNIT8 } from '../plan/unit8';
+import type { Plan } from '../plan/types';
+import { FLOOR } from '../plan/floor';
 import { createOrbit, createTop, type View, type ViewControls, type ViewRig } from '../views/views';
 import { createLights, setInterior, setSunShadows } from './lights';
 import { planBounds } from './shell';
 import { DPR_CAP, pickTier, type Tier } from './tier';
-import type { WalkFloor, WalkRig } from '../views/walk';
+import type { WalkLeaf, WalkRig } from '../views/walk';
 
 export { pickTier, type Tier } from './tier';
 export type { View } from '../views/views';
@@ -52,10 +52,10 @@ export interface Viewer {
   onFrame(fn: (dtMs: number) => void): () => void;
   /** Runs after every view switch. */
   onView(fn: (v: View) => void): () => void;
-  /** Extra solids Walk collides with (closed door leaves, plan mm); kept for a Walk not yet loaded. */
-  setWalkSolids(polys: Vec2[][]): void;
-  /** The floor Walk moves in: more walls, and whether the flat's outline still holds it in. */
-  setWalkWorld(w: WalkFloor): void;
+  /** The door leaves Walk collides with (plan mm); kept for a Walk not yet loaded. */
+  setWalkLeaves(leaves: WalkLeaf[]): void;
+  /** What Walk does when the walker walks into a closed door (open it); set before Walk loads. */
+  onWalkDoor(fn: (id: string) => void): void;
 }
 
 /** Longest step an animation takes in one frame (a stalled tab must not jump). */
@@ -85,7 +85,7 @@ function themeBackground(): Color {
 }
 
 /** Creates the renderer, scene, lights and views. Null when the browser has neither WebGPU nor WebGL2. */
-export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8): Promise<Viewer | null> {
+export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = FLOOR): Promise<Viewer | null> {
   const forceWebGL = new URLSearchParams(location.search).has('webgl');
   if (!('gpu' in navigator) && !hasWebGL2()) return null;
 
@@ -197,8 +197,8 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
   });
 
   let viewSeq = 0;
-  let walkSolids: Vec2[][] = [];
-  let walkFloor: WalkFloor = { solids: [], outline: true };
+  let walkLeaves: WalkLeaf[] = [];
+  let walkDoor: ((id: string) => void) | null = null;
   let walkRig: WalkRig | null = null;
 
   return {
@@ -215,7 +215,10 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
       if (!rig && v === 'walk') {
         try {
           const { createWalk } = await import('../views/walk');
-          walkRig ??= createWalk(canvas.parentElement ?? document.body, plan, requestRender, walkSolids, walkFloor);
+          walkRig ??= createWalk(canvas.parentElement ?? document.body, plan, requestRender, {
+            leaves: walkLeaves,
+            onDoor: (id) => walkDoor?.(id),
+          });
           rig = rigs.walk ??= walkRig;
           rig.resize(canvas.clientWidth, canvas.clientHeight);
         } catch (err) {
@@ -259,13 +262,12 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
       };
     },
     holds: () => holdCount,
-    setWalkSolids(polys) {
-      walkSolids = polys;
-      walkRig?.setSolids(polys);
+    setWalkLeaves(leaves) {
+      walkLeaves = leaves;
+      walkRig?.setLeaves(leaves);
     },
-    setWalkWorld(w) {
-      walkFloor = w;
-      walkRig?.setFloor(w);
+    onWalkDoor(fn) {
+      walkDoor = fn;
     },
     onFrame(fn) {
       frameFns.add(fn);

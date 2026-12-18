@@ -12,9 +12,10 @@ import { GRID_DEBOUNCE } from '../src/play/constants';
 import { createDoorState } from '../src/play/doorState';
 import { createFrontState } from '../src/play/frontState';
 import { createDrive, presetBody } from '../src/play/drive';
-import type { ContextWorld } from '../src/context/types';
-import { contextWorld, CAR_FLAG, DIAGONAL_FLAG, HEIGHT_FLAG } from '../src/context/world';
-import { CONTEXT_FIXTURE } from './fixtures/context-fixture';
+import type { Plan } from '../src/plan/types';
+import { FLOOR } from '../src/plan/floor';
+import { LOBBY_LIFT, liftOf } from '../src/plan/floor/core';
+import { CAR_FLAG, DIAGONAL_FLAG, HEIGHT_FLAG } from '../src/plan/floor/lift';
 import { handleRouteRequest, type RouteMessage, type RouteReply, type RouteRequest } from '../src/play/route';
 import { createRoutes } from '../src/play/routes';
 import { bodyPoly } from '../src/play/sweep';
@@ -117,23 +118,23 @@ const box = (o: Partial<Piece>): Piece => ({
   x: 0, z: 0, rot: 0, elevation: 0, locked: false, ...o,
 });
 
-function setup(layout: Partial<Layout> = {}, context: ContextWorld | null = null) {
+function setup(layout: Partial<Layout> = {}, plan: Plan = UNIT8) {
   const stub = viewerStub();
   const store = createStore({ ...defaultLayout(), ...layout });
-  const doors = createDoorState(UNIT8, stub.viewer);
+  const doors = createDoorState(plan, stub.viewer);
   const fronts = createFrontState(stub.viewer);
   // main.ts animates the doors on every frame
   stub.viewer.onFrame((dt) => doors.tick(dt));
-  const world = buildFitWorld(UNIT8);
+  const world = buildFitWorld(plan);
   let pointerOn = true;
   const pointer = { setEnabled: (on: boolean) => (pointerOn = on), selected: () => null, select() {}, onSelect: () => () => {} } as unknown as Pointer;
   const hud = { textContent: '', hidden: true } as unknown as HTMLElement;
   const win = new EventTarget();
-  const drive = createDrive({ viewer: stub.viewer, store, world, pointer, doors, fronts, hud, win, context });
+  const drive = createDrive({ viewer: stub.viewer, store, world, pointer, doors, fronts, hud, win });
   const worker = fakeWorker();
   const panel = document.createElement('div') as unknown as HTMLElement;
   let made = 0;
-  const routes = createRoutes({ viewer: stub.viewer, store, world, drive, doors, fronts, panel, pointer, win, context, workerFactory: () => (made++, worker as unknown as Worker) });
+  const routes = createRoutes({ viewer: stub.viewer, store, world, drive, doors, fronts, panel, pointer, win, workerFactory: () => (made++, worker as unknown as Worker) });
   return { ...stub, store, doors, drive, worker, routes, panel: panel as unknown as FakeElement, win, pointerOn: () => pointerOn, made: () => made };
 }
 
@@ -453,9 +454,10 @@ describe('route repair', () => {
   });
 });
 
-describe('moving day (fixture shell)', () => {
-  const cw = () => contextWorld(CONTEXT_FIXTURE, UNIT8);
-  const LIFT = { x: -3345, z: 3840 };
+describe('moving day (the whole floor)', () => {
+  const cw = () => FLOOR;
+  const car = liftOf(FLOOR, LOBBY_LIFT)!.car;
+  const LIFT = { x: car.reduce((a, p) => a + p.x, 0) / car.length, z: car.reduce((a, p) => a + p.z, 0) / car.length };
 
   it('carries the piece from the lift car through the main door to its spot, flagging a tall piece first', async () => {
     const tv = box({ id: 'tv', name: 'Tall shelf', w: 500, d: 400, h: 2200, x: 2000, z: LIVING.z, rot: 30 });
@@ -530,7 +532,7 @@ describe('moving day (fixture shell)', () => {
     expect(s.drive.enabled()).toBe(false);
   });
 
-  it('is unavailable without the complete floor', async () => {
+  it('is unavailable on a plan without a lift car (the owner\'s flat alone)', async () => {
     const s = setup({ pieces: [box({ id: 'tv', x: 2000, z: LIVING.z })] });
     expect(await s.routes.movingDay('tv')).toEqual({ stopped: 'Needs the complete floor' });
   });

@@ -1,5 +1,6 @@
 /**
- * Walk mode (lazy chunk): a person-height camera that cannot pass through walls.
+ * Walk mode (lazy chunk): a person-height camera that cannot pass through walls. Walking into a
+ * closed door opens it (through onDoor).
  *
  * Desktop: click the view to capture the mouse (PointerLockControls), WASD to move, Shift to
  * hurry, Esc to free the mouse. Touch: a left-thumb joystick moves, a drag on the right half
@@ -11,10 +12,9 @@
 import { Euler, PerspectiveCamera } from 'three/webgpu';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { EYE_H } from '../plan/constants';
-import { flatOutline, wallFootprints } from '../plan/derive';
 import type { Plan, Vec2 } from '../plan/types';
 import { WALK_PICK, type ViewRig, type WalkPickDetail } from './views';
-import { doorInWay, resolveMove, walkStart, walkWorld, withSolids } from './walkCollision';
+import { resolveMove, walkBase, walkBump, walkStart, withSolids } from './walkCollision';
 
 const M = 1 / 1000;
 /** Walking and hurrying speeds, mm/s. */
@@ -30,6 +30,8 @@ const TAP_PX = 8;
 const TAP_MS = 350;
 /** How long (ms) the closed-door message stays up after the last bump. */
 const DOOR_HINT_MS = 2500;
+/** A door bumped again within this (ms) is not opened again (one held short stays as it is). */
+const DOOR_AGAIN_MS = 1000;
 /** Arrow keys are aliases for WASD. */
 const ALIAS: Record<string, string> = { ArrowUp: 'KeyW', ArrowLeft: 'KeyA', ArrowDown: 'KeyS', ArrowRight: 'KeyD' };
 const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', ...Object.keys(ALIAS)]);
@@ -37,36 +39,36 @@ const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
 const isEditable = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-/**
- * The floor Walk moves in, beyond the flat's own walls: the complete floor's walls, and whether
- * the flat's outline still holds the walker in (false: out through the main door is allowed).
- */
-export interface WalkFloor {
-  solids: Vec2[][];
-  outline: boolean;
+/** A door leaf where it stands now (plan mm); `open` while the door is open or opening. */
+export interface WalkLeaf {
+  id: string;
+  poly: Vec2[];
+  open: boolean;
+}
+
+export interface WalkOptions {
+  /** Every door leaf, open ones too (they stand in the room): the walker collides with them all. */
+  leaves?: WalkLeaf[];
+  /**
+   * Opens a closed door the walker walked into (main's toggle, which flashes a leaf that can only
+   * open part of the way). Without it, Walk only says how to open the door.
+   */
+  onDoor?: (id: string) => void;
 }
 
 export interface WalkRig extends ViewRig {
-  /** Extra solids on top of the walls and obstacles (closed door leaves); replaces the last set. */
-  setSolids(polys: Vec2[][]): void;
-  /** Replaces the floor beyond the flat (the complete floor once it has loaded). */
-  setFloor(f: WalkFloor): void;
+  /** The door leaves as they stand now; replaces the last set. */
+  setLeaves(leaves: WalkLeaf[]): void;
   /** Where the walker stands (plan mm). */
   position(): Vec2;
 }
 
-export function createWalk(
-  host: HTMLElement,
-  plan: Plan,
-  requestRender: () => void,
-  extra: Vec2[][] = [],
-  floor: WalkFloor = { solids: [], outline: true },
-): WalkRig {
-  const own = [...wallFootprints(plan).map((w) => w.poly), ...plan.obstacles.filter((o) => o.height > 0).map((o) => o.poly)];
-  const baseFor = (f: WalkFloor) => walkWorld([...own, ...f.solids], f.outline ? flatOutline(plan) : []);
-  let base = baseFor(floor);
-  let world = withSolids(base, extra);
-  let leaves = extra;
+export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => void, opts: WalkOptions = {}): WalkRig {
+  // the plan's walls, obstacles and closed core spaces, inside its outline
+  const base = walkBase(plan);
+  let leaves = opts.leaves ?? [];
+  let world = withSolids(base, leaves.map((l) => l.poly));
+  let lastDoor = { id: '', at: -Infinity };
   const start = walkStart(plan);
   let pos: Vec2 = resolveMove(start.pos, { x: 0, z: 0 }, world);
 
@@ -101,7 +103,7 @@ export function createWalk(
       ? 'Left thumb moves · drag on the right to look · tap a door to open it · tap a wall to paint it'
       : 'Click to look around · WASD to move · Shift to hurry · E opens the door ahead · click a wall at the centre dot to paint it · Esc frees the mouse';
   };
-  /** Walking into a closed door says how to open it, for a moment (it does not open by itself). */
+  /** Without onDoor, walking into a closed door says how to open it, for a moment. */
   let doorHintTimer = 0;
   const showDoorHint = () => {
     hint.textContent = coarse.matches ? 'Closed door — tap it to open it' : 'Closed door — press E, or click it at the centre dot, to open it';
@@ -255,7 +257,15 @@ export function createWalk(
     const step = speed * dt;
     const delta = { x: (fwd.x * f - fwd.z * s) * step, z: (fwd.z * f + fwd.x * s) * step };
     const next = resolveMove(pos, delta, world);
-    if (Math.hypot(next.x - pos.x, next.z - pos.z) < step / 2 && doorInWay(next, delta, leaves)) showDoorHint();
+    if (Math.hypot(next.x - pos.x, next.z - pos.z) < step / 2) {
+      const id = walkBump(next, delta, leaves.filter((l) => !l.open));
+      if (id && !opts.onDoor) showDoorHint();
+      else if (id && opts.onDoor && (id !== lastDoor.id || now - lastDoor.at > DOOR_AGAIN_MS)) {
+        // walking into a closed door opens it
+        lastDoor = { id, at: now };
+        opts.onDoor(id);
+      }
+    }
     if (next.x === pos.x && next.z === pos.z) return;
     pos = next;
     place();
@@ -297,13 +307,9 @@ export function createWalk(
   return {
     camera: cam,
     controls,
-    setSolids(polys) {
-      world = withSolids(base, polys);
-      leaves = polys;
-    },
-    setFloor(f) {
-      base = baseFor(f);
-      world = withSolids(base, leaves);
+    setLeaves(next) {
+      leaves = next;
+      world = withSolids(base, next.map((l) => l.poly));
     },
     position: () => pos,
     resize(w, h) {

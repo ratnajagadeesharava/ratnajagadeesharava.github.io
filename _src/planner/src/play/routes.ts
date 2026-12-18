@@ -3,17 +3,18 @@
  * body, listed in the panel's Routes section and drawn on the floor, and playable by the car.
  *
  * Checks treat every door as fully open (its leaf a solid at 90°) and every front as closed (Play
- * stops at an open front). Each request carries `rev`, which goes up on every layout, body or
- * context change; a reply for any other `rev` is dropped, so a result for an older layout is
+ * stops at an open front). Each request carries `rev`, which goes up on every layout or body
+ * change; a reply for any other `rev` is dropped, so a result for an older layout is
  * never shown. Checks wait GRID_DEBOUNCE after the last change.
  */
 import { Plane, Raycaster, Vector2, Vector3 } from 'three/webgpu';
-import type { ContextWorld } from '../context/types';
 import type { FitWorld, Solid } from '../fit/fit';
 import { pointInPolygon } from '../fit/geometry';
 import type { Pointer } from '../interact/pointer';
 import type { Store } from '../layout/store';
 import { MAX_ROUTES, MAX_ROUTE_NAME, type Route } from '../layout/types';
+import { LOBBY_LIFT, liftOf } from '../plan/floor/core';
+import { CAR_FLAG, DIAGONAL_FLAG, liftFlags, liftPose } from '../plan/floor/lift';
 import type { Vec2 } from '../plan/types';
 import type { Viewer } from '../render/renderer';
 import { el, isFocused } from '../ui/dom';
@@ -35,7 +36,7 @@ export interface Routes {
   results(): Map<string, RouteResult | 'pending'>;
   play(id: string): Promise<PlayResult>;
   /**
-   * Moving day (complete floor only): carry the piece, start in the first lift car, find
+   * Moving day (a plan with a lift car): carry the piece, start in the lobby lift's car, find
    * "Bring it home" from there to the piece's spot and drive it. The flags are shown first.
    */
   movingDay(pieceId: string): Promise<PlayResult>;
@@ -51,7 +52,6 @@ export interface RoutesContext {
   fronts: FrontState;
   /** Where the Routes section's contents go. */
   panel: HTMLElement;
-  context?: ContextWorld | null;
   workerFactory?: () => Worker;
   /** Piece picking, paused while a route's points are clicked. */
   pointer?: Pick<Pointer, 'setEnabled'>;
@@ -68,7 +68,7 @@ const CLICK_PX = 5;
 
 /** The worker id of the "Bring it home" check (never a saved route's). */
 const HOME = '#home';
-/** Room (mm) kept around the flat and a check's points on the complete floor's grid. */
+/** Room (mm) kept around the owner's flat and a check's points on the grid. */
 const GRID_PAD = 4000;
 const STALE = 'Stopped: the layout changed while checking';
 
@@ -77,16 +77,14 @@ const key = (r: Route) => `${r.from.x},${r.from.z},${r.to.x},${r.to.z}`;
 export function createRoutes(ctx: RoutesContext): Routes {
   const { viewer, store, world, drive, panel } = ctx;
   const win = ctx.win ?? window;
-  const context = ctx.context ?? null;
   const plan = world.plan;
-  const bounds: Bounds = context?.bounds ?? boundsOf(world.outline);
-  const flatBox = boundsOf(world.outline);
+  const bounds: Bounds = boundsOf(world.outline);
+  const flatBox = boundsOf(plan.flats.find((f) => f.id === 'own')?.poly ?? world.outline);
   /**
-   * The grid for a check: on the complete floor, only the flat and the points it joins, with
-   * room around them (a smaller grid can only be more conservative, never less).
+   * The grid for a check: only the owner's flat and the points it joins, with room around them
+   * (a smaller grid can only be more conservative, never less); the whole plan at most.
    */
   const gridBounds = (pts: Vec2[]): Bounds => {
-    if (!context) return bounds;
     const b = boundsOf([{ x: flatBox.minX, z: flatBox.minZ }, { x: flatBox.maxX, z: flatBox.maxZ }, ...pts]);
     return {
       minX: Math.max(bounds.minX, b.minX - GRID_PAD),
@@ -198,7 +196,7 @@ export function createRoutes(ctx: RoutesContext): Routes {
     const body = drive.body();
     const carried = drive.carrying() ?? undefined;
     // every door fully open (its leaf a solid where it then stands) and every front closed
-    const w = driveWorld(world, l.pieces, [...openLeaves(), ...(context?.solids ?? [])], { exclude: carried, outline: context ? context.outline : undefined });
+    const w = driveWorld(world, l.pieces, openLeaves(), { exclude: carried });
     for (const r of l.routes) {
       if (results.get(r.id) !== 'pending') continue;
       const req: RouteRequest = { rev, id: r.id, world: w, band: [0, body.h], bounds: gridBounds([r.from, r.to]), from: r.from, to: r.to, body: { ...body } };
@@ -225,10 +223,9 @@ export function createRoutes(ctx: RoutesContext): Routes {
     // a run still checking gives up
     homeDone(STALE);
     const p = store.get().pieces.find((q) => q.id === pieceId);
-    const lift = context?.shell.lifts[0];
-    if (!p || !context || !lift) return { stopped: !p ? 'Select a piece first' : 'Needs the complete floor' };
+    const lift = liftOf(plan, LOBBY_LIFT);
+    if (!p || !lift) return { stopped: !p ? 'Select a piece first' : 'Needs the complete floor' };
     cancel();
-    const { CAR_FLAG, DIAGONAL_FLAG, liftFlags, liftPose } = await import('../context/world');
     const me: NonNullable<typeof home> = { name: p.name, flags: liftFlags(p), result: null, out: null, rev: -1, checked: false, resolve: null };
     home = me;
     const end = (out: PlayResult): PlayResult => {
@@ -255,7 +252,7 @@ export function createRoutes(ctx: RoutesContext): Routes {
     me.result = 'pending';
     render();
     const l = store.get();
-    const w = driveWorld(world, l.pieces, [...openLeaves(), ...context.solids], { exclude: pieceId, outline: context.outline });
+    const w = driveWorld(world, l.pieces, openLeaves(), { exclude: pieceId });
     const req: RouteRequest = {
       rev,
       id: HOME,

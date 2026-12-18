@@ -13,13 +13,13 @@
  * opening each closed door on the way as the car comes near, under its own hold until it ends.
  */
 import { Plane, Raycaster, Vector2, Vector3 } from 'three/webgpu';
-import type { ContextWorld } from '../context/types';
 import { collectSolids, type FitWorld, type Solid } from '../fit/fit';
 import { doorHinge, leafPoly } from '../fit/fronts';
 import { convexOverlap } from '../fit/geometry';
 import type { Pointer } from '../interact/pointer';
 import type { Store } from '../layout/store';
 import type { Piece } from '../layout/types';
+import { lobbyPoint, mainDoorOutside } from '../plan/floor/core';
 import type { Plan, Vec2 } from '../plan/types';
 import type { Viewer } from '../render/renderer';
 import { createCarMesh } from './carMesh';
@@ -85,7 +85,6 @@ export interface DriveContext {
   hud: HTMLElement;
   /** A visually hidden live region: says when the car gets stuck or free (not every frame). */
   announce?: HTMLElement;
-  context?: ContextWorld | null;
   /** The door leaf under a click, or null: while driving, a click on a leaf opens or closes it. */
   pickDoor?: (ev: { clientX: number; clientY: number }) => string | null;
   /** Opens or closes a door (main's toggle: it flashes a leaf that stops short). */
@@ -302,7 +301,6 @@ export function createDrive(ctx: DriveContext): Drive {
   const { viewer, store, world, pointer, doors, fronts, hud } = ctx;
   const win = ctx.win ?? window;
   const plan = world.plan;
-  const context = ctx.context ?? null;
 
   let on = false;
   let body: Body = presetBody('person');
@@ -347,8 +345,8 @@ export function createDrive(ctx: DriveContext): Drive {
     const sig = sigOfDoors();
     if (!dw || sig !== doorSig) {
       doorSig = sig;
-      const extra = [...doors.leaves(plan), ...openFrontSolids(world, store.get().pieces, fronts.openIds(), carryId), ...(context?.solids ?? [])];
-      dw = driveWorld(world, store.get().pieces, extra, { exclude: carryId ?? undefined, outline: context ? context.outline : undefined });
+      const extra = [...doors.leaves(plan), ...openFrontSolids(world, store.get().pieces, fronts.openIds(), carryId)];
+      dw = driveWorld(world, store.get().pieces, extra, { exclude: carryId ?? undefined });
     }
     return dw;
   }
@@ -356,10 +354,12 @@ export function createDrive(ctx: DriveContext): Drive {
     dw = null;
   };
 
+  /** In the lift lobby facing the owner's main door, on a plan that has one; else inside the main door. */
   function start(): Pose {
-    if (context) {
-      const { lobby, mainDoorOutside } = context.shell;
-      return { x: lobby.x, z: lobby.z, yaw: yawToward(mainDoorOutside.x - lobby.x, mainDoorOutside.z - lobby.z) };
+    if (plan.rooms.some((r) => r.id === 'core-lobby')) {
+      const lobby = lobbyPoint(plan);
+      const door = mainDoorOutside(plan);
+      return { x: lobby.x, z: lobby.z, yaw: yawToward(door.x - lobby.x, door.z - lobby.z) };
     }
     return mainDoorInside(plan, body);
   }
