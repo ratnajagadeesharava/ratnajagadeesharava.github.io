@@ -5,20 +5,8 @@
  */
 export type Vec2 = { x: number; z: number };
 
-export type RoomId =
-  | 'living'
-  | 'master'
-  | 'bed1'
-  | 'bed2'
-  | 'kitchen'
-  | 'toiletM'
-  | 'toilet1'
-  | 'toilet2'
-  | 'store'
-  | 'utility'
-  | 'balcony'
-  | 'foyer'
-  | 'passage';
+/** Room ids are free-form strings (the whole floor has many flats). */
+export type RoomId = string;
 
 export type FloorFinish = 'tile' | 'wood' | 'marble' | 'cement';
 
