@@ -10,6 +10,12 @@ export interface WallFace {
   room: RoomId | null;
 }
 
+/** A room as a person names it: "Flat N · Room" (or "<label> · Room") in a flat, the bare name for a shared room. */
+export function roomLabel(plan: Plan, room: Room): string {
+  const flat = room.flat === null ? undefined : plan.flats.find((f) => f.id === room.flat);
+  return flat ? `${flat.label ?? `Flat ${flat.number}`} · ${room.name}` : room.name;
+}
+
 /** How far past a wall face we sample to find the room it looks into. */
 const FACE_PROBE = 20;
 const SWING_SEGMENTS = 16;

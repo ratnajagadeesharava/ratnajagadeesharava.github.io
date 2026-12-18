@@ -2,7 +2,7 @@
  * Flats 2, 3, 6 and 7: the smaller flats, each as its own drawing shows it.
  *
  * Traced off reference/floor-plan.jpg at 19.05 mm per px, from the wall centre lines that
- * `TB` in src/context/floor.ts measured (checked against the drawing: within 1 px). Real wall
+ * `TB` in test/fixtures/brochure-floor.ts measured (checked against the drawing: within 1 px). Real wall
  * thicknesses (230 outer, 115 inner) go around those centre lines, as for flat 8.
  *
  * The four share one set of wall lines; the drawing is not mirrored between the columns:
@@ -20,7 +20,7 @@
  *
  * Each fragment is traced in its own frame (left outer wall centre x = -115, top outer wall
  * centre z = -115, as flat 8) and then prefixed and moved with `placeFlat` (no options) to where
- * src/context/floor.ts puts it. Values below are image px relative to the flat's left and top
+ * test/fixtures/brochure-floor.ts puts it. Values below are image px relative to the flat's left and top
  * outer wall centre lines.
  */
 import {
@@ -71,7 +71,7 @@ const KITCHEN = label(ft(10, 6), ft(6, 7));
 const UTILITY = label(ft(10, 6), ft(3, 5));
 const BALCONY = label(ft(3, 11), ft(10, 0));
 
-// ---- wall centre lines (TB in src/context/floor.ts, relative px) -------------------------------
+// ---- wall centre lines (TB in test/fixtures/brochure-floor.ts, relative px) -------------------------------
 const xL = px(0); // left outer wall
 const xA = px(211.5); // Bedroom-I | toilet
 const xB = px(311); // toilet | Bedroom-II
@@ -304,7 +304,7 @@ const WEST_WINDOWED: Plan = (() => {
   return p;
 })();
 
-// ---- placement: as src/context/floor.ts puts them (image px → mm, origin px (919.5, 2132.5)) -----
+// ---- placement: as test/fixtures/brochure-floor.ts puts them (image px → mm, origin px (919.5, 2132.5)) -----
 const X = (p: number) => (p - 919.5) * K;
 const Z = (p: number) => (p - 2132.5) * K;
 /** Moves the fragment's outer wall centre lines (-115, -115) onto (left, top). */

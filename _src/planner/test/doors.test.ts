@@ -3,7 +3,8 @@ import { UNIT8 } from '../src/plan/unit8';
 import { doorHinge, leafStop } from '../src/fit/fronts';
 import { DOOR_H } from '../src/plan/constants';
 import { convexOverlap } from '../src/fit/geometry';
-import { createDoorState, nearestDoor } from '../src/play/doorState';
+import { FLOOR } from '../src/plan/floor';
+import { createDoorState, nearestDoor, roomName } from '../src/play/doorState';
 import { leafReach } from '../src/play/drive';
 import { createFrontState } from '../src/play/frontState';
 import type { Piece } from '../src/layout/types';
@@ -232,5 +233,13 @@ describe('front state', () => {
     expect(v.holds()).toBe(0);
     expect(fronts.progress('a')).toBe(0);
     expect(fronts.openIds().size).toBe(0);
+  });
+});
+
+describe('door names', () => {
+  it('name the room the door opens into the way where-am-I does, with its flat', () => {
+    const o = FLOOR.openings.find((x) => x.swing?.into === 'f5-living')!;
+    expect(roomName(FLOOR, o.id)).toBe('Flat 5 · Living / Dining');
+    expect(roomName(FLOOR, 'no-such-door')).toBe('This');
   });
 });

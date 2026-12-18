@@ -2,7 +2,7 @@
  * Flats 1, 4 and 5: the large flats of flat 8's type, each as its own drawing shows it.
  *
  * They are copies of UNIT8 (the drawing is not mirrored between columns) at the offsets
- * src/context/floor.ts uses: flat 1 = `sw`, 4 = `nw`, 5 = `ne`. Flats 1 and 4, across the
+ * test/fixtures/brochure-floor.ts used: flat 1 = `sw`, 4 = `nw`, 5 = `ne`. Flats 1 and 4, across the
  * corridor, have the living row swapped; flats 4 and 5, at the far end, have the top balcony.
  * Everything else that their drawings show differently from flat 8 is patched below by id, in
  * the flat's own frame (UNIT8's coordinates before the move), with the values read off

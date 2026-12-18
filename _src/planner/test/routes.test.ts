@@ -362,7 +362,7 @@ describe('routes', () => {
     expect(r !== 'pending' && r?.ok).toBe(true);
     const out = await run(s, s.routes.play('r1'));
     expect(out).toEqual({ stopped: expect.stringMatching(/can only open 30°/) });
-    expect((out as { stopped: string }).stopped).toBe('Master bedroom door can only open 30°');
+    expect((out as { stopped: string }).stopped).toBe('Flat 8 · Master bedroom door can only open 30°');
     for (let i = 0; i < 5; i++) s.frame();
     expect(s.holds()).toBe(0);
   });
@@ -534,6 +534,6 @@ describe('moving day (the whole floor)', () => {
 
   it('is unavailable on a plan without a lift car (the owner\'s flat alone)', async () => {
     const s = setup({ pieces: [box({ id: 'tv', x: 2000, z: LIVING.z })] });
-    expect(await s.routes.movingDay('tv')).toEqual({ stopped: 'Needs the complete floor' });
+    expect(await s.routes.movingDay('tv')).toEqual({ stopped: 'Moving day needs a lift: this plan has none' });
   });
 });

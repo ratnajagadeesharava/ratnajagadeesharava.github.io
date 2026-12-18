@@ -15,9 +15,7 @@ const coreAt = (id: string) => centre(FLOOR.core.find((c) => c.id === id)!.poly)
 describe('where am I (the whole floor)', () => {
   it("names a flat's room with the flat's number", () => {
     expect(whereAt(FLOOR, roomAt('kitchen'))).toBe('Flat 8 · Kitchen');
-    // the room's name as the flat's drawing prints it
-    const bed1 = FLOOR.rooms.find((r) => r.id === 'f3-bed1')!.name;
-    expect(whereAt(FLOOR, roomAt('f3-bed1'))).toBe(`Flat 3 · ${bed1}`);
+    expect(whereAt(FLOOR, roomAt('f3-bed1'))).toBe('Flat 3 · Bedroom I');
     expect(whereAt(FLOOR, roomAt('f5-living'))).toBe('Flat 5 · Living / Dining');
   });
 

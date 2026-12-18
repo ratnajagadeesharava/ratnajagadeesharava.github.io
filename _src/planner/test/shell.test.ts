@@ -11,8 +11,7 @@ import { Box3, Color, type Mesh, type MeshStandardNodeMaterial, type Object3D } 
 
 describe('buildShell', () => {
   it('renders the neighbouring context as flat, opaque, shadowless footprints with an outline', () => {
-    const onChange = vi.fn();
-    const shell = buildShell(UNIT8, defaultLayout(), onChange);
+    const shell = buildShell(UNIT8, defaultLayout(), vi.fn());
     const ctx = shell.root.getObjectByName('context') as Mesh;
     const outline = shell.root.getObjectByName('context-outline')!;
     expect(ctx).toBeDefined();
@@ -21,12 +20,6 @@ describe('buildShell', () => {
     expect(box.max.y - box.min.y).toBeLessThanOrEqual(0.02);
     expect(ctx.castShadow).toBe(false);
     expect((ctx.material as { transparent: boolean }).transparent).toBe(false);
-    shell.setContextVisible(false);
-    expect(ctx.visible).toBe(false);
-    expect(outline.visible).toBe(false);
-    expect(onChange).toHaveBeenCalledTimes(1);
-    shell.setContextVisible(true);
-    expect(ctx.visible && outline.visible).toBe(true);
   });
 
   it('keeps every painted face pending until the next upload, and asks for a frame', () => {

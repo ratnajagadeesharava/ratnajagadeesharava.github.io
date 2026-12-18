@@ -12,6 +12,7 @@ import { convexOverlap } from '../fit/geometry';
 import { FLOOR_COVERING_MAX_H, pieceFootprints } from '../fit/footprint';
 import type { Piece } from '../layout/types';
 import { DOOR_H } from '../plan/constants';
+import { roomLabel } from '../plan/derive';
 import type { Plan, Vec2 } from '../plan/types';
 import { DOOR_ANIM_MS } from './constants';
 
@@ -82,9 +83,11 @@ function leafBlocker(plan: Plan, id: string, pieces: Piece[], angle: number): st
   )?.id;
 }
 
+/** The room a door opens into, named as where-am-I names it ("Flat 5 · Living / Dining"). */
 export function roomName(plan: Plan, id: string): string {
   const o = plan.openings.find((x) => x.id === id);
-  return plan.rooms.find((r) => r.id === o?.swing?.into)?.name ?? 'This';
+  const room = plan.rooms.find((r) => r.id === o?.swing?.into);
+  return room ? roomLabel(plan, room) : 'This';
 }
 
 export function createDoorState(plan: Plan, viewer?: Holder): DoorState {

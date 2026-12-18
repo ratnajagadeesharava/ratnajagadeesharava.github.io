@@ -43,8 +43,6 @@ export interface Shell {
   setCeiling(hex: string, visible: boolean): void;
   setFloor(room: RoomId, finish: FloorFinish, tint: string): void;
   roomAt(p: Vec2): RoomId | null;
-  /** Show or hide the neighbouring-context footprints (slab and outline). */
-  setContextVisible(on: boolean): void;
   /** Everything above, in one group to add to the scene. */
   root: Group;
 }
@@ -442,7 +440,6 @@ export function buildShell(plan: Plan, layout: Layout, onChange: () => void = ()
   }
 
   // ---- neighbouring context: flat floor-level footprints, for orientation only
-  const contextParts: (Mesh | LineSegments)[] = [];
   if (plan.context.length) {
     const g = mergeGeometries(plan.context.map((poly) => prism(poly, 0, CONTEXT_T)));
     if (g) {
@@ -451,7 +448,6 @@ export function buildShell(plan: Plan, layout: Layout, onChange: () => void = ()
       m.castShadow = false;
       m.receiveShadow = true;
       root.add(m);
-      contextParts.push(m);
     }
     const pts: number[] = [];
     const y = (CONTEXT_T + 1) * M;
@@ -467,7 +463,6 @@ export function buildShell(plan: Plan, layout: Layout, onChange: () => void = ()
     const outline = new LineSegments(lg, new LineBasicNodeMaterial({ color: CONTEXT_EDGE }));
     outline.name = 'context-outline';
     root.add(outline);
-    contextParts.push(outline);
   }
 
   return {
@@ -519,10 +514,6 @@ export function buildShell(plan: Plan, layout: Layout, onChange: () => void = ()
           rebuildFloor(to, next);
         }
       }
-      onChange();
-    },
-    setContextVisible(on) {
-      for (const o of contextParts) o.visible = on;
       onChange();
     },
     roomAt(p) {

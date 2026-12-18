@@ -10,7 +10,7 @@
  * - `swapLiving` (the flats across the corridor): needs the main door on a vertical wall
  *   (entry wall, on the left) and a French door on a vertical wall in the same row (balcony
  *   wall), with exterior walls on the outer line beyond the balcony. As `typeA(…, 'right')` in
- *   src/context/floor.ts does, only the entry wall moves (onto that outer line) and the balcony
+ *   the earlier floor (test/fixtures/brochure-floor.ts) did, only the entry wall moves (onto that outer line) and the balcony
  *   wall moves (to its mirrored place near the old entry); every other wall stays where it is.
  *   Their openings keep their offsets and swings. The living room's row part follows the two
  *   walls, and the balcony room and slab are mirrored to the entry side.

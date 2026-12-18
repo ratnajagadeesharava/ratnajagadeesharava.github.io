@@ -105,7 +105,7 @@ describe('placeFlat', () => {
       for (const id of ['s-living', 's-balcony']) expect(pointInPolygon(mid, room(s, id).poly), `${w.id} in ${id}`).toBe(false);
     }
   });
-  it("swapLiving gives exactly typeA(…, 'right')'s wall segments (flat 1's place in src/context/floor.ts)", () => {
+  it("swapLiving gives exactly typeA(…, 'right')'s wall segments (flat 1's place in test/fixtures/brochure-floor.ts)", () => {
     const s = placeFlat(UNIT8, { id: 'sw', number: 1, dx: (51 - 916) * K, dz: 0, swapLiving: true });
     const key = (w: Wall) => {
       const [a, b] = [w.a, w.b].map((q) => `${q.x.toFixed(1)},${q.z.toFixed(1)}`).sort();
@@ -187,7 +187,7 @@ describe.each(cases)('flat $number', (c) => {
     expect(count(p, 'french')).toBe(c.french);
     expect(count(p, 'ventilator')).toBe(c.vents);
   });
-  it('stands where src/context/floor.ts places it', () => {
+  it('stands where test/fixtures/brochure-floor.ts places it', () => {
     expect(room(p, P('bed1')).poly[0]!.x).toBeCloseTo(c.dx);
     expect(room(p, P('bed1')).poly[0]!.z).toBeCloseTo(c.dz);
     const entry = wall(p, opening(p, P('door-main')).wallId);
@@ -263,7 +263,7 @@ describe('drawn differences from flat 8', () => {
 // ---- the smaller flats 2, 3, 6 and 7 -------------------------------------------------------
 /** Feet and inches to mm. */
 const ft = (f: number, i: number) => Math.round((f * 12 + i) * 25.4);
-/** Where src/context/floor.ts puts each smaller flat: its left outer wall centre and top wall centre (mm). */
+/** Where test/fixtures/brochure-floor.ts puts each smaller flat: its left outer wall centre and top wall centre (mm). */
 const ctxX = (px: number) => (px - 919.5) * K;
 const ctxZ = (py: number) => (py - 2132.5) * K;
 interface SmallCase {
@@ -387,7 +387,7 @@ describe.each(smallCases)('flat $number (smaller)', (c) => {
     expect(p.slabs.filter((s) => s.kind === 'balcony')).toHaveLength(1);
     expect(p.slabs.filter((s) => s.kind === 'ledge')).toHaveLength(2);
   });
-  it('stands where src/context/floor.ts places it', () => {
+  it('stands where test/fixtures/brochure-floor.ts places it', () => {
     const lefts = p.walls.filter((w) => w.exterior && w.thickness === 230 && Math.abs(w.a.x - w.b.x) < 1).map((w) => w.a.x);
     expect(Math.min(...lefts)).toBeCloseTo(c.left);
     const tops = p.walls.filter((w) => w.exterior && Math.abs(w.a.z - w.b.z) < 1).map((w) => w.a.z);

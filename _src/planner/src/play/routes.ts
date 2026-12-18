@@ -224,7 +224,7 @@ export function createRoutes(ctx: RoutesContext): Routes {
     homeDone(STALE);
     const p = store.get().pieces.find((q) => q.id === pieceId);
     const lift = liftOf(plan, LOBBY_LIFT);
-    if (!p || !lift) return { stopped: !p ? 'Select a piece first' : 'Needs the complete floor' };
+    if (!p || !lift) return { stopped: !p ? 'Select a piece first' : 'Moving day needs a lift: this plan has none' };
     cancel();
     const me: NonNullable<typeof home> = { name: p.name, flags: liftFlags(p), result: null, out: null, rev: -1, checked: false, resolve: null };
     home = me;

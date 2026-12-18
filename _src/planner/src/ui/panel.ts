@@ -33,6 +33,8 @@ export interface PanelContext {
   store: Store;
   world: FitWorld;
   pointer: Pointer;
+  /** The flat the planner starts in (Add piece's fallback room). */
+  startFlat?: () => string | null;
   measure: Measure;
   picker: WallPicker;
   /** Sections shown above View (the Layouts section). */
@@ -204,7 +206,7 @@ export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
 
   // ---- Add piece, Selected, Paint, Floors, Rooms
   const addBody = el('div');
-  const addPiece = mountAddPiece(addBody, { viewer, shell, store, pointer, plan });
+  const addPiece = mountAddPiece(addBody, { viewer, shell, store, pointer, plan, startFlat: ctx.startFlat });
   const addSec = section('Add piece', [addBody]);
 
   const selBody = el('div');

@@ -30,7 +30,6 @@ import { mountWhereLabel } from './ui/whereAmI';
 import { mountNavDock } from './ui/navDock';
 import { mountStartIn } from './ui/startIn';
 import { flatBounds, resolveStartFlat, START_FLAT_KEY } from './views/startFlat';
-import { setAddPieceStartFlat } from './ui/addPiece';
 
 /** Typing in a form field must not switch looks or doors. */
 function isEditable(t: EventTarget | null): boolean {
@@ -109,8 +108,10 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
   } catch {
     /* storage refused: the choice lasts this visit */
   }
+  /** The flat the planner starts in (Add piece falls back to its living room). */
+  let startFlatId: string | null = null;
   const startIn = (flatId: string) => {
-    setAddPieceStartFlat(flatId);
+    startFlatId = flatId;
     viewer.startIn(flatId);
   };
   const startFlat = plan.flats.find((f) => f.number === startNo);
@@ -266,8 +267,6 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
   // flat numbers and core names over Top and Orbit
   const floorLabels = createFloorLabels(viewer, plan, labelRoot);
   viewer.onView(() => floorLabels.update());
-  /** DEV: the last drawn frame's draw calls (shadow and AO passes included). */
-  const stats = { drawCalls: 0 };
   // after every drawn frame: the walker or the car moved, or the view changed
   viewer.onRender(() => {
     if (viewer.view() === 'walk') {
@@ -276,7 +275,6 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
     } else where.show(drive?.enabled() ? drive.pose() : null);
     followYou();
     floorLabels.update();
-    if (import.meta.env.DEV) stats.drawCalls = viewer.renderer.info.render.drawCalls;
   });
   const driveLoaded = new Set<(d: Drive) => void>();
   const driveControl: DriveControl = {
@@ -375,7 +373,7 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
       was = d.enabled();
     });
   });
-  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts, drive: driveControl, routes: (b) => void openRoutes(b), movingDay, movingDayNote: options.movingDayNote });
+  if (panel) mountPanel(panel, { startFlat: () => startFlatId, viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts, drive: driveControl, routes: (b) => void openRoutes(b), movingDay, movingDayNote: options.movingDayNote });
   viewer.requestRender();
 
   // N switches Day / Evening; in Walk, E opens or closes the door ahead
@@ -424,6 +422,11 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
       pointer.select(p.id);
       return p.id;
     };
+    /** The last drawn frame's draw calls (shadow and AO passes included). */
+    const stats = { drawCalls: 0 };
+    viewer.onRender(() => {
+      stats.drawCalls = viewer.renderer.info.render.drawCalls;
+    });
     (window as unknown as { __plannerStats: unknown }).__plannerStats = stats;
     (window as unknown as { __planner: unknown }).__planner = {
       viewer,

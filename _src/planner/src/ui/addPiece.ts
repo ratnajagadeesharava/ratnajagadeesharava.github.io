@@ -15,13 +15,6 @@ import { pieceForm } from './pieceForm';
 
 const M = 1 / 1000;
 
-let startFlat: string | null = null;
-
-/** The flat the planner starts in (main.ts keeps it current): its living room is the fallback. */
-export function setAddPieceStartFlat(flatId: string | null): void {
-  startFlat = flatId;
-}
-
 /**
  * The room a new piece goes to: `focusRoom` (the room at the view's focus) when the plan has it,
  * else the living room of flat `startFlatId`, else the plan's first room.
@@ -60,7 +53,15 @@ function viewFocus(viewer: Viewer): Vec2 | null {
 
 export function mountAddPiece(
   root: HTMLElement,
-  ctx: { viewer: Viewer; shell: Shell; store: Store; pointer: Pointer; plan: Plan },
+  ctx: {
+    viewer: Viewer;
+    shell: Shell;
+    store: Store;
+    pointer: Pointer;
+    plan: Plan;
+    /** The flat the planner starts in (read on each add): its living room is the fallback. */
+    startFlat?: () => string | null;
+  },
 ): { refreshUnits(): void } {
   const { viewer, shell, store, pointer, plan } = ctx;
   const form = pieceForm(() => store.get().units, { idPrefix: 'add', onInput: () => sync() });
@@ -76,7 +77,7 @@ export function mountAddPiece(
     if (!spec) return;
     const at = viewFocus(viewer);
     const focusRoom = at ? shell.roomAt(at) : null;
-    const room = defaultRoom(plan, focusRoom, startFlat);
+    const room = defaultRoom(plan, focusRoom, ctx.startFlat?.() ?? null);
     const c = roomCentre(room.poly, at && room.id === focusRoom ? at : room.poly[0]!);
     const p: Piece = { id: newId(), ...spec, x: Math.round(c.x), z: Math.round(c.z), rot: 0, locked: false };
     if (spec.shape !== 'lshape') delete p.arm;

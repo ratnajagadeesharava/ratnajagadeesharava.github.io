@@ -3,13 +3,13 @@
  * staircases, the two lift cars), the core's walls and doorways, and the core objects (lifts,
  * staircases, shafts, voids) with their brochure names.
  *
- * Read off reference/floor-plan.jpg at 19.05 mm per px, image origin as src/context/floor.ts
- * (px (919.5, 2132.5) is the owner's flat's interior top-left corner); most centre lines are
- * src/context/floor.ts's. Where the core meets a flat, the flat's own wall is the core's wall
+ * Read off reference/floor-plan.jpg at 19.05 mm per px, image origin px (919.5, 2132.5), the
+ * owner's flat's interior top-left corner (test/fixtures/brochure-floor.ts keeps the earlier
+ * hand measurement of most centre lines). Where the core meets a flat, the flat's own wall is the core's wall
  * (the flats are traced first, see large.ts and small.ts), so no wall is drawn twice: the
  * core's walls stop at, or stand beside, the flats' outer faces, read from the flats' walls.
  *
- * The drawing over src/context/floor.ts: the bank of three lifts is drawn between px 647 and
+ * Where the drawing differs from that earlier measurement: the bank of three lifts is drawn between px 647 and
  * 777 (2300 x 2300 inside, as printed), not 628 and 745, which ran into flat 3; its door wall,
  * and so the bank's lift car, follows. The void over the lifts is closed by the bank's top
  * wall all the way to the corridor. The fire shaft beside the far void, and the electrical
