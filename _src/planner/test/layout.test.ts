@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { defaultLayout } from '../src/layout/defaults';
+import { FACE_IDS, FLOOR_TINT, defaultLayout } from '../src/layout/defaults';
 import { createStore } from '../src/layout/store';
 import { exportLayout, importLayout, loadLibrary, saveLibrary, validateLayout } from '../src/layout/serialize';
 import { MAX_LENGTH_MM } from '../src/units/length';
 import fixtureV1 from './fixtures/layout-v1.json';
+import fixtureV2 from './fixtures/layout-v2-own.json';
+import { pointInPolygon, wallFaces } from '../src/plan/derive';
+import { UNIT8 } from '../src/plan/unit8';
+import { FLOOR } from '../src/plan/floor';
 import type { Layout, Piece } from '../src/layout/types';
 
 const piece = (o: Partial<Piece> = {}): Piece => ({
@@ -284,5 +288,66 @@ describe('layout v2', () => {
     expect(l.pieces[0]).toMatchObject({ glow: true, material: 'fabric' });
     expect(l.pieces[1]!.glow).toBeUndefined();
     expect(l.pieces[1]!.material).toBeUndefined();
+  });
+});
+
+describe('a layout saved before the whole floor (Review Focus 1)', () => {
+  // defaultLayout() as it was: the owner's faces and rooms only
+  const ownFaces = wallFaces(UNIT8).map((f) => f.id);
+  const before = (): Layout => {
+    const wallColors: Record<string, string> = {};
+    for (const id of ownFaces) wallColors[id] = '#f4f1ea';
+    const floors: Layout['floors'] = {};
+    for (const r of UNIT8.rooms) floors[r.id] = { finish: r.floor, tint: FLOOR_TINT[r.floor] };
+    return { version: 2, name: 'Plan A', pieces: [], wallColors, ceilingColor: '#ffffff', floors, sunAngle: 135, units: 'imperial', routes: [] };
+  };
+
+  it("every owner's face and room is still a key of the floor's", () => {
+    for (const id of ownFaces) expect(FACE_IDS.has(id), id).toBe(true);
+    const l = defaultLayout();
+    for (const r of UNIT8.rooms) expect(l.floors[r.id], r.id).toEqual({ finish: r.floor, tint: FLOOR_TINT[r.floor] });
+    for (const id of ownFaces) expect(l.wallColors[id], id).toBe('#f4f1ea');
+  });
+
+  it('the default covers every face and room of the floor', () => {
+    const l = defaultLayout();
+    expect(Object.keys(l.wallColors).sort()).toEqual(wallFaces(FLOOR).map((f) => f.id).sort());
+    expect(Object.keys(l.floors).sort()).toEqual(FLOOR.rooms.map((r) => r.id).sort());
+  });
+
+  it('the old default validates against the floor and keeps every key and value', () => {
+    const old = before();
+    const v = validateLayout(JSON.parse(JSON.stringify(old)))!;
+    for (const [k, c] of Object.entries(old.wallColors)) expect(v.wallColors[k], k).toBe(c);
+    for (const [k, f] of Object.entries(old.floors)) expect(v.floors[k], k).toEqual(f);
+  });
+
+  it('a saved v2 layout (a wall colour, a floor, a piece in the living room) loads unchanged', () => {
+    const st = new MemStorage();
+    st.setItem('planner.v1', JSON.stringify({ active: 'Before the floor', layouts: { 'Before the floor': fixtureV2 } }));
+    const { lib, warning } = loadLibrary(st);
+    expect(warning).toBeNull();
+    const l = lib.layouts['Before the floor']!;
+    for (const [k, c] of Object.entries(fixtureV2.wallColors)) expect(l.wallColors[k], k).toBe(c);
+    expect(l.wallColors['top-bed1:L']).toBe('#aa5533');
+    for (const [k, f] of Object.entries(fixtureV2.floors)) expect(l.floors[k], k).toEqual(f);
+    expect(l.floors.living).toEqual({ finish: 'wood', tint: '#a0703c' });
+    expect(l.pieces).toEqual(fixtureV2.pieces);
+    expect(l.sunAngle).toBe(200);
+    expect(l.units).toBe('metric');
+    // the piece is in the owner's living room
+    const living = FLOOR.rooms.find((r) => r.id === 'living')!;
+    expect(pointInPolygon({ x: l.pieces[0]!.x, z: l.pieces[0]!.z }, living.poly)).toBe(true);
+  });
+
+  it("keeps another flat's and the corridor's keys", () => {
+    const v = validateLayout({
+      ...defaultLayout(),
+      wallColors: { 'f3-top-bed1:L': '#112233' },
+      floors: { 'f3-bed1': { finish: 'wood', tint: '#445566' }, 'core-corridor': { finish: 'tile', tint: '#778899' } },
+    })!;
+    expect(v.wallColors['f3-top-bed1:L']).toBe('#112233');
+    expect(v.floors['f3-bed1']).toEqual({ finish: 'wood', tint: '#445566' });
+    expect(v.floors['core-corridor']).toEqual({ finish: 'tile', tint: '#778899' });
   });
 });

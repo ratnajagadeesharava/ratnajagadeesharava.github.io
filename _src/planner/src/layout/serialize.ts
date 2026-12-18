@@ -1,5 +1,5 @@
 import type { FloorFinish, RoomId } from '../plan/types';
-import { UNIT8 } from '../plan/unit8';
+import { FLOOR } from '../plan/floor';
 import { DEFAULT_CEILING, FACE_IDS, defaultLayout } from './defaults';
 import { FRONT_SHAPES, MAX_ROUTES, MAX_ROUTE_NAME } from './types';
 import type { Front, Layout, Material, Piece, Route, Shape } from './types';
@@ -7,7 +7,7 @@ import { MAX_HEIGHT_MM, MAX_LENGTH_MM } from '../units/length';
 
 const SHAPES: Shape[] = ['box', 'rounded', 'cylinder', 'lshape', 'bed'];
 const FINISHES: FloorFinish[] = ['tile', 'wood', 'marble', 'cement'];
-const ROOM_IDS = new Set<string>(UNIT8.rooms.map((r) => r.id));
+const ROOM_IDS = new Set<string>(FLOOR.rooms.map((r) => r.id));
 const MATERIALS: Material[] = ['fabric', 'wood', 'metal', 'plain'];
 const KINDS: Front['kind'][] = ['hinged', 'sliding', 'drawers'];
 const HEX = /^#[0-9a-fA-F]{6}$/;

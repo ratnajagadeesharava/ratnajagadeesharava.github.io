@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "name": "Before the floor",
+  "pieces": [
+    { "id": "sofa", "name": "Sofa", "shape": "box", "w": 2000, "d": 900, "h": 800, "color": "#8a8f98", "x": 5029, "z": 4865, "rot": 0, "elevation": 0, "locked": false }
+  ],
+  "wallColors": { "top-bed1:L": "#aa5533", "top-bed1:R": "#f4f1ea", "left-living:L": "#f4f1ea", "left-living:R": "#336699" },
+  "ceilingColor": "#ffffff",
+  "floors": { "living": { "finish": "wood", "tint": "#a0703c" }, "bed1": { "finish": "tile", "tint": "#d8d4cc" } },
+  "sunAngle": 200,
+  "units": "metric",
+  "routes": []
+}

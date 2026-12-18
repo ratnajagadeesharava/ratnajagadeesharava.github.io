@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { UNIT8 } from '../src/plan/unit8';
 import { buildFitWorld, checkPiece, pieceFootprints } from '../src/fit/fit';
+import { FLOOR } from '../src/plan/floor';
 import type { Piece } from '../src/layout/types';
 
 const world = buildFitWorld(UNIT8);
@@ -159,5 +160,35 @@ describe('fit engine', () => {
       const withRug = checkPiece(sofa, [rug], world).clearances.find((c) => c.dir === 'front')!;
       expect(withRug.mm).toBeCloseTo(bare.mm, 3);
     });
+  });
+});
+
+describe('fit on the whole floor (Review Focus 2)', () => {
+  const floor = buildFitWorld(FLOOR);
+  const room = (id: string) => FLOOR.rooms.find((r) => r.id === id)!;
+  const mid = (id: string) => {
+    const p = room(id).poly;
+    const xs = p.map((q) => q.x);
+    const zs = p.map((q) => q.z);
+    return { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 };
+  };
+
+  it("a piece in flat 3's Bedroom-I is ok, not outside the flat", () => {
+    const c = mid('f3-bed1');
+    const r = checkPiece(box({ w: 1500, d: 1000, x: c.x, z: c.z }), [], floor);
+    expect(r.state).toBe('ok');
+    expect(r.reason).toBeNull();
+  });
+
+  it("a piece straddling flat 3's exterior wall is outside the flat", () => {
+    const w = FLOOR.walls.find((x) => x.id === 'f3-left-bed1')!;
+    const r = checkPiece(box({ w: 600, d: 600, x: w.a.x, z: mid('f3-bed1').z }), [], floor);
+    expect(r.state).toBe('hit');
+    expect(r.reason).toBe('outside the flat');
+  });
+
+  it('a piece in the corridor is ok on the whole floor', () => {
+    const r = checkPiece(box({ w: 600, d: 600, x: -1230, z: 750 }), [], floor);
+    expect(r.state).toBe('ok');
   });
 });

@@ -174,11 +174,49 @@ export function flatOutline(plan: Plan): Vec2[] {
   const W = nx + 2;
   const H = nz + 2;
   const filled = new Uint8Array(W * H);
-  for (let i = 0; i < nx; i++)
-    for (let j = 0; j < nz; j++) {
-      const c = { x: (xs[i]! + xs[i + 1]!) / 2, z: (zs[j]! + zs[j + 1]!) / 2 };
-      if (shapes.some((s) => pointInPolygon(c, s))) filled[(j + 1) * W + (i + 1)] = 1;
+  // each shape fills only the cells of its bounding box: whole for an axis-aligned rectangle,
+  // else by its cells' centres
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  /** First grid index whose value is >= v. */
+  const lower = (vals: number[], val: number) => {
+    let lo = 0;
+    let hi = vals.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (vals[mid]! < val) lo = mid + 1;
+      else hi = mid;
     }
+    return lo;
+  };
+  for (const s of shapes) {
+    if (s.length < 3) continue;
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let z0 = Infinity;
+    let z1 = -Infinity;
+    for (const p of s) {
+      x0 = Math.min(x0, p.x);
+      x1 = Math.max(x1, p.x);
+      z0 = Math.min(z0, p.z);
+      z1 = Math.max(z1, p.z);
+    }
+    const i0 = lower(xs, r3(x0));
+    const i1 = lower(xs, r3(x1));
+    const j0 = lower(zs, r3(z0));
+    const j1 = lower(zs, r3(z1));
+    const box =
+      s.length === 4 &&
+      s.every((p, k) => {
+        const q = s[(k + 1) % 4]!;
+        return p.x === q.x || p.z === q.z;
+      });
+    for (let j = j0; j < j1; j++)
+      for (let i = i0; i < i1; i++) {
+        const k = (j + 1) * W + (i + 1);
+        if (filled[k]) continue;
+        if (box || pointInPolygon({ x: (xs[i]! + xs[i + 1]!) / 2, z: (zs[j]! + zs[j + 1]!) / 2 }, s)) filled[k] = 1;
+      }
+  }
   // flood the outside; anything not reached (including holes) is inside the flat
   const outside = new Uint8Array(W * H);
   const stack = [0];
