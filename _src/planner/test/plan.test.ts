@@ -270,3 +270,13 @@ function overlapOrthogonal(a: Vec2[], b: Vec2[]): number {
     }
   return area;
 }
+
+describe('plan model for many flats', () => {
+  it('UNIT8 is one own flat numbered 8, no core objects', () => {
+    expect(UNIT8.flats).toHaveLength(1);
+    expect(UNIT8.flats[0]).toMatchObject({ id: 'own', number: 8, entry: 'door-main' });
+    expect(UNIT8.flats[0]!.poly).toEqual(flatOutline(UNIT8));
+    expect(UNIT8.core).toEqual([]);
+    expect(UNIT8.rooms.every((r) => r.flat === 'own')).toBe(true);
+  });
+});

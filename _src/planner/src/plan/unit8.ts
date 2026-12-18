@@ -39,6 +39,7 @@ import {
   WINDOW_H,
   WINDOW_SILL,
 } from './constants';
+import { flatOutline } from './derive';
 import type { Obstacle, Opening, Plan, Room, RoomId, Slab, Vec2, Wall } from './types';
 
 // ---- brochure labels (mm) -------------------------------------------------
@@ -132,6 +133,7 @@ const room = (id: RoomId, name: string, label: { w: number; d: number } | null, 
   label: label ? { a: label.w, b: label.d } : null,
   poly,
   floor,
+  flat: 'own',
 });
 const win = (id: string, wallId: string, offset: number, width: number): Opening => ({
   id,
@@ -330,4 +332,8 @@ const context: Vec2[][] = [
   rect(-E, -3240, 1010, -E),
 ];
 
-export const UNIT8: Plan = { rooms, walls, openings, obstacles, slabs, context, ceiling: CEILING };
+const base: Plan = { rooms, walls, openings, obstacles, slabs, context, ceiling: CEILING, flats: [], core: [] };
+export const UNIT8: Plan = {
+  ...base,
+  flats: [{ id: 'own', number: 8, poly: flatOutline(base), entry: 'door-main' }],
+};

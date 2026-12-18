@@ -5,7 +5,7 @@ import { UNIT8 } from '../src/plan/unit8';
 import { wallSpans } from '../src/plan/wallSpans';
 
 const wall = (id: string, a: Vec2, b: Vec2, thickness = 200): Wall => ({ id, a, b, thickness, height: 2750, exterior: true });
-const plan = (walls: Wall[]): Plan => ({ rooms: [], walls, openings: [], obstacles: [], slabs: [], context: [], ceiling: 2750 });
+const plan = (walls: Wall[]): Plan => ({ rooms: [], walls, openings: [], obstacles: [], slabs: [], context: [], ceiling: 2750, flats: [], core: [] });
 
 /** The rectangle a wall's faces cover after spans, as a polygon. */
 function spanRect(w: Wall, s0: number, s1: number): Vec2[] {

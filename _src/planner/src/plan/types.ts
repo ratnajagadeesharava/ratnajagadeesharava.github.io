@@ -30,6 +30,8 @@ export interface Room {
   /** Interior floor polygon (rectangle or L), axis-aligned. */
   poly: Vec2[];
   floor: FloorFinish;
+  /** Id of the flat this room belongs to, or null for a shared area. */
+  flat: string | null;
 }
 
 /** A straight wall: centre line a→b, full thickness either side of it split evenly. */
@@ -70,6 +72,22 @@ export interface Slab {
   poly: Vec2[];
 }
 
+export interface FlatInfo {
+  id: string;
+  number: number;
+  poly: Vec2[];
+  /** Main-door opening id. */
+  entry: string;
+}
+
+export interface CoreObject {
+  id: string;
+  kind: 'lift' | 'stair' | 'shaft-fire' | 'shaft-ele' | 'eb-panel' | 'shaft-com' | 'void';
+  name: string;
+  poly: Vec2[];
+  door?: { a: Vec2; b: Vec2 };
+}
+
 export interface Plan {
   rooms: Room[];
   walls: Wall[];
@@ -79,4 +97,6 @@ export interface Plan {
   /** Neighbouring massing (corridor, lift lobby, next flat), for orientation only. */
   context: Vec2[][];
   ceiling: number;
+  flats: FlatInfo[];
+  core: CoreObject[];
 }

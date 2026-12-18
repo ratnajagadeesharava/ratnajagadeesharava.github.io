@@ -108,7 +108,7 @@ const yawToward = (dx: number, dz: number) => Math.atan2(-dx, dz) * DEG;
 export function mainDoorInside(plan: Plan, body?: Pick<Body, 'w' | 'd'>): Pose {
   const exterior = (wallId: string) => plan.walls.find((w) => w.id === wallId)?.exterior;
   const o =
-    plan.openings.find((x) => x.id === 'door-main' && x.swing) ??
+    plan.openings.find((x) => x.id === (plan.flats.find((f) => f.id === 'own')?.entry ?? 'door-main') && x.swing) ??
     plan.openings.find((x) => x.kind === 'door' && x.swing && exterior(x.wallId));
   const h = o ? doorHinge(plan, o.id) : null;
   if (!h) return { x: 0, z: 0, yaw: 0 };
