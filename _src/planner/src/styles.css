@@ -934,3 +934,53 @@ body {
 .where-label[hidden] {
   display: none;
 }
+
+/* ---- phones: the navigation bar over the view ----------------------------- */
+.nav-dock {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .nav-dock {
+    display: flex;
+    position: absolute;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    z-index: 3;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--bg-card) 92%, transparent);
+    border: 1px solid var(--border);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.15);
+  }
+
+  .nav-dock button {
+    min-width: 44px;
+    min-height: 40px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 9px;
+    font: 600 12px/1 system-ui, sans-serif;
+    color: var(--text);
+    background: transparent;
+    touch-action: manipulation;
+  }
+
+  .nav-dock button[aria-pressed='true'] {
+    color: #fff;
+    background: var(--accent, #4f46e5);
+  }
+
+  /* the where-am-I label goes below the back button; hints sit above the bar */
+  .where-label {
+    top: 64px;
+    max-width: calc(100% - 24px);
+  }
+
+  .walk-hint,
+  .drive-hud {
+    bottom: 68px;
+  }
+}

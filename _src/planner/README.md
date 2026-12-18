@@ -32,6 +32,7 @@ Append `?webgl` to the URL to force the WebGL 2 backend.
 - **Doors and fronts:** doors swing open when clicked, in any view. A door that would meet the car stops at it. An open leaf still stands in the room, so the car, Walk and routes go round it. Wardrobe and cupboard fronts (hinged, sliding, drawers) have an Open state in the panel. Open state is session-only and never saved in a layout.
 - **Routes:** pick a start and an end, then the body. Each result is one of: a tick (passes), "tight turn - may need care", or a cross (blocked). Play walks the body along the route. A result computed for an older layout is discarded and the route is re-checked after any change.
 - **Day / Evening:** Evening switches on ceiling lights and piece glow. The choice is stored in `localStorage` (`planner.mood`), apart from layouts, and the panel theme follows it.
+- **Phones:** a bar at the bottom of the view switches Top, Orbit, Walk and Drive in one tap, and the controls fold down when Walk or Drive starts (tap the handle to bring them back). Walk: left thumb moves, drag on the right to look, tap a door to open it. Drive: drag a finger where the body should go; Drive starting centres the view on it.
 - **Where am I:** in Walk and while driving, a label at the top names the room, or on the rest of the floor the corridor, lift lobby, staircase, lift or another flat.
 - Routes, fronts, glow and material are saved in the layout (v2). v1 layouts and files still load and re-export as v2.
 

@@ -11,7 +11,7 @@ import { createOverlays } from './render/overlays';
 import { attachPointer } from './interact/pointer';
 import { createMeasure } from './interact/measure';
 import { attachWallPicker } from './ui/paint';
-import { DRIVE_LOAD_FAILED, mountPanel, retryingLoad, type DriveControl, type MoodControl } from './ui/panel';
+import { DRIVE_LOAD_FAILED, mountPanel, retryingLoad, SHEET_FOLD, type DriveControl, type MoodControl } from './ui/panel';
 import { mountLayouts, showBanner } from './ui/layouts';
 import { buildFitWorld } from './fit/fit';
 import type { Piece } from './layout/types';
@@ -26,6 +26,7 @@ import type { Routes } from './play/routes';
 import type { ContextWorld } from './context/types';
 import type { FlatLabels } from './context/load';
 import { mountWhereLabel } from './ui/whereAmI';
+import { mountNavDock } from './ui/navDock';
 
 /** Typing in a form field must not switch looks or doors. */
 function isEditable(t: EventTarget | null): boolean {
@@ -255,6 +256,50 @@ async function main(): Promise<void> {
   const picker = attachWallPicker(viewer, shell, furniture, measure);
   const panel = document.getElementById('panel');
   const layouts = mountLayouts({ viewer, store, storage, library: lib, bannerHost: stage });
+  // phones: the navigation bar over the view, and the sheet folds down when Walk or Drive starts
+  const dock = mountNavDock(stage, {
+    viewer,
+    loadDrive: driveControl.load,
+    onDriveError: (err) => {
+      console.error('planner: drive did not load', err);
+      showBanner(stage, DRIVE_LOAD_FAILED);
+    },
+  });
+  const foldSheet = () => panel?.dispatchEvent(new Event(SHEET_FOLD));
+  /**
+   * Drive starting pans the Top / Orbit camera so the car is in the middle (on the complete floor
+   * it starts at the lifts, off screen). Once only: a camera that kept following would move the
+   * point under the steering finger or cursor, and the car would never stop.
+   */
+  const centreOnCar = (p: { x: number; z: number }) => {
+    const target = (viewer.controls() as unknown as { target?: Vector3 }).target;
+    if (!target || viewer.view() === 'walk') return;
+    const dx = p.x / 1000 - target.x;
+    const dz = p.z / 1000 - target.z;
+    target.x += dx;
+    target.z += dz;
+    const cam = viewer.camera();
+    cam.position.x += dx;
+    cam.position.z += dz;
+    viewer.controls().update();
+    viewer.requestRender();
+  };
+  viewer.onView((v) => {
+    if (v === 'walk') foldSheet();
+    // a new Top / Orbit camera finds the car again
+    else if (drive?.enabled()) centreOnCar(drive.pose());
+  });
+  driveControl.onLoad((d) => {
+    dock.attach(d);
+    let was = d.enabled();
+    d.onChange(() => {
+      if (d.enabled() && !was) {
+        foldSheet();
+        centreOnCar(d.pose());
+      }
+      was = d.enabled();
+    });
+  });
   if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts, drive: driveControl, routes: (b) => void openRoutes(b), movingDay });
   viewer.requestRender();
 

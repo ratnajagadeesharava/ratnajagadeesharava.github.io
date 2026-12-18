@@ -1,2 +1,0 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/floor-uaYj3ace.js","assets/index-EYC3hgv5.js","assets/index-Dpa8wMWB.css"])))=>i.map(i=>d[i]);
-import{p as e}from"./index-EYC3hgv5.js";async function t(){return(await e(async()=>{let{default:e}=await import(`./floor-uaYj3ace.js`);return{default:e}},__vite__mapDeps([0,1,2]))).default}async function n(){return{}}export{t as loadContext,n as loadFlatLabels};

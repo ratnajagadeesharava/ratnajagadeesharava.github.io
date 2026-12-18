@@ -71,6 +71,8 @@ const SHEET_MIN = 64;
 const SHEET_DEFAULT = 0.45;
 const SHEET_MAX = 0.85;
 const MOBILE = '(max-width: 767px)';
+/** Sent to the panel to fold the bottom sheet down (Walk or Drive started on a phone). */
+export const SHEET_FOLD = 'planner-sheet-fold';
 
 export function mountPanel(root: HTMLElement, ctx: PanelContext): void {
   const { viewer, shell, store, world, pointer, measure, picker } = ctx;
@@ -467,6 +469,11 @@ function mountSheet(panel: HTMLElement, handle: HTMLButtonElement): void {
   };
   handle.addEventListener('pointerup', end);
   handle.addEventListener('pointercancel', end);
+  panel.addEventListener(SHEET_FOLD, () => {
+    if (!mq.matches || collapsed) return;
+    collapsed = true;
+    apply();
+  });
   handle.addEventListener('click', () => {
     if (!mq.matches) return;
     // a drag already decided; a plain tap toggles
