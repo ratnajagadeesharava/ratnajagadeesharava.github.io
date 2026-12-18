@@ -129,8 +129,52 @@ export function resolveMove(pos: Vec2, delta: Vec2, w: WalkWorld, r = WALK_RADIU
   return cur;
 }
 
-/** Where Walk starts: in the living room, at eye height, facing the balcony. Yaw is radians about +y. */
-export function walkStart(plan: Plan): { pos: Vec2; yaw: number } {
+/** How far (mm) inside the main door's wall face Walk starts. */
+const START_IN = 1500;
+
+const span = (vals: number[]) => ({ min: Math.min(...vals), max: Math.max(...vals), mid: (Math.min(...vals) + Math.max(...vals)) / 2 });
+
+/**
+ * Where Walk starts in a flat (default: the owner's, else the plan's first): in its living room,
+ * 1.5 m in from the main door's wall, level with the balcony (or the door), facing into the flat
+ * towards the balcony. Yaw is radians about +y. A plan without flats starts in room `living`.
+ */
+export function walkStart(plan: Plan, flatId?: string): { pos: Vec2; yaw: number } {
+  const id = flatId ?? (plan.flats.some((f) => f.id === 'own') ? 'own' : plan.flats[0]?.id);
+  const flat = plan.flats.find((f) => f.id === id);
+  const door = flat && plan.openings.find((o) => o.id === flat.entry);
+  const wall = door && plan.walls.find((w) => w.id === door.wallId);
+  const own = (r: { id: string; flat: string | null }, name: string) => r.flat === id && (r.id === name || r.id.endsWith(`-${name}`));
+  const living = flat && plan.rooms.find((r) => own(r, 'living'));
+  if (!flat || !door || !wall || !living) return legacyStart(plan);
+  const balcony = plan.rooms.find((r) => own(r, 'balcony'));
+
+  // the wall's axis: `n` across it, `t` along it (axis-aligned walls)
+  const vertical = Math.abs(wall.b.x - wall.a.x) < Math.abs(wall.b.z - wall.a.z);
+  const n = vertical ? 'x' : 'z';
+  const t = vertical ? 'z' : 'x';
+  const wallAt = wall.a[n];
+  const len = Math.hypot(wall.b.x - wall.a.x, wall.b.z - wall.a.z);
+  const doorAt = wall.a[t] + ((wall.b[t] - wall.a[t]) / len) * door.offset;
+  // inward: towards the living room's middle
+  const lv = span(living.poly.map((p) => p[n]));
+  const sign = lv.mid >= wallAt ? 1 : -1;
+  const across = wallAt + sign * (wall.thickness / 2 + START_IN);
+  // level with the balcony when it lies along the living room, else with the door
+  const lt = span(living.poly.map((p) => p[t]));
+  const bt = balcony ? span(balcony.poly.map((p) => p[t])) : null;
+  const along = bt && bt.mid > lt.min && bt.mid < lt.max ? bt.mid : doorAt;
+  const pos = (vertical ? { x: across, z: along } : { x: along, z: across }) as Vec2;
+  const far = balcony ? span(balcony.poly.map((p) => p[n])).mid : across + sign * 1000;
+  const target = (vertical ? { x: far, z: along } : { x: along, z: far }) as Vec2;
+  return { pos, yaw: yawTo(pos, target) };
+}
+
+/** A camera looks down -z; the yaw that turns it towards target. */
+const yawTo = (pos: Vec2, target: Vec2) => Math.atan2(-(target.x - pos.x), -(target.z - pos.z));
+
+/** The single flat's start before plans named their flats: room `living`, facing `balcony`. */
+function legacyStart(plan: Plan): { pos: Vec2; yaw: number } {
   const room = (id: string) => plan.rooms.find((r) => r.id === id);
   const living = room('living');
   const balcony = room('balcony');

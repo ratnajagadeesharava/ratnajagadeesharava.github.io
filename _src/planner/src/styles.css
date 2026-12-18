@@ -986,6 +986,64 @@ body {
   display: none;
 }
 
+/* "Start in": the flat Top / Orbit frame and Walk starts in, top right of the view */
+.start-in {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(8px);
+}
+
+.start-in-label {
+  font: 600 12px/1 var(--font);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.start-in select {
+  min-height: 30px;
+  padding: 4px 6px;
+  font: 600 13px/1.3 var(--font);
+  color: var(--text);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: pointer;
+  transition: border-color var(--transition);
+}
+
+.start-in select:hover {
+  border-color: var(--border-hover);
+}
+
+.start-in select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* wide views: the label sits between the brand and Start in; narrower ones put it below them */
+@media (min-width: 768px) {
+  .where-label {
+    max-width: calc(100% - 440px);
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1099px) {
+  .where-label {
+    top: 60px;
+    max-width: calc(100% - 24px);
+  }
+}
+
 /* ---- phones: the navigation bar over the view ----------------------------- */
 .nav-dock {
   display: none;
@@ -1033,5 +1091,32 @@ body {
   .walk-hint,
   .drive-hud {
     bottom: 68px;
+  }
+
+  /* Start in stays top right, level with the back button and clear of it */
+  .start-in {
+    padding: 3px 3px 3px 8px;
+    gap: 4px;
+  }
+
+  .start-in select {
+    min-height: 36px;
+    font-size: 12px;
+  }
+}
+
+/* very narrow phones: "Start in" is read out but not shown, so it clears the back button */
+@media (max-width: 400px) {
+  .start-in {
+    padding-left: 3px;
+  }
+
+  .start-in-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }

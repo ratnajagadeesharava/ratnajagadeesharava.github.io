@@ -26,6 +26,8 @@ import type { Drive } from './play/drive';
 import type { Routes } from './play/routes';
 import { mountWhereLabel } from './ui/whereAmI';
 import { mountNavDock } from './ui/navDock';
+import { mountStartIn } from './ui/startIn';
+import { resolveStartFlat, START_FLAT_KEY } from './views/startFlat';
 
 /** Typing in a form field must not switch looks or doors. */
 function isEditable(t: EventTarget | null): boolean {
@@ -78,6 +80,24 @@ async function main(plan = PLAN): Promise<void> {
   const store = createStore(lib.layouts[lib.active]!);
   const stage = viewer.dom.parentElement ?? document.body;
   if (warning) showBanner(stage, warning);
+  // ---- the flat to start in: ?flat=N, else the last choice, else flat 8 (remembered)
+  const storedFlat = (() => {
+    try {
+      return storage.getItem(START_FLAT_KEY);
+    } catch {
+      return null;
+    }
+  })();
+  const startNo = resolveStartFlat(location.search, storedFlat, plan.flats);
+  try {
+    if (plan.flats.length > 1) storage.setItem(START_FLAT_KEY, String(startNo));
+  } catch {
+    /* storage refused: the choice lasts this visit */
+  }
+  const startFlat = plan.flats.find((f) => f.number === startNo);
+  if (startFlat) viewer.startIn(startFlat.id);
+  mountStartIn(stage, { flats: plan.flats, value: startNo, storage, onPick: (id) => viewer.startIn(id) });
+
   const shell = buildShell(plan, store.get(), viewer.requestRender);
   viewer.scene.add(shell.root);
   setSun(store.get().sunAngle);

@@ -54,6 +54,8 @@ export interface WalkOptions {
    * open part of the way). Without it, Walk only says how to open the door.
    */
   onDoor?: (id: string) => void;
+  /** The flat Walk starts in (its id); default the owner's. */
+  startFlat?: string;
 }
 
 export interface WalkRig extends ViewRig {
@@ -61,6 +63,8 @@ export interface WalkRig extends ViewRig {
   setLeaves(leaves: WalkLeaf[]): void;
   /** Where the walker stands (plan mm). */
   position(): Vec2;
+  /** Puts the walker at a flat's start (just inside its main door, facing in), now. */
+  startAt(flatId: string): void;
 }
 
 export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => void, opts: WalkOptions = {}): WalkRig {
@@ -69,7 +73,7 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
   let leaves = opts.leaves ?? [];
   let world = withSolids(base, leaves.map((l) => l.poly));
   let lastDoor = { id: '', at: -Infinity };
-  const start = walkStart(plan);
+  const start = walkStart(plan, opts.startFlat);
   let pos: Vec2 = resolveMove(start.pos, { x: 0, z: 0 }, world);
 
   const cam = new PerspectiveCamera(70, 1, 0.05, 200);
@@ -312,6 +316,14 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
       world = withSolids(base, next.map((l) => l.poly));
     },
     position: () => pos,
+    startAt(flatId) {
+      const s = walkStart(plan, flatId);
+      pos = resolveMove(s.pos, { x: 0, z: 0 }, world);
+      euler.set(0, s.yaw, 0);
+      cam.quaternion.setFromEuler(euler);
+      place();
+      requestRender();
+    },
     resize(w, h) {
       cam.aspect = w / Math.max(1, h);
       cam.updateProjectionMatrix();

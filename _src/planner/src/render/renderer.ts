@@ -12,7 +12,8 @@ import {
 } from 'three/webgpu';
 import type { Plan } from '../plan/types';
 import { FLOOR } from '../plan/floor';
-import { createOrbit, createTop, type View, type ViewControls, type ViewRig } from '../views/views';
+import { createOrbit, createTop, type FramingRig, type View, type ViewControls, type ViewRig } from '../views/views';
+import { flatBounds } from '../views/startFlat';
 import { createLights, setInterior, setSunShadows } from './lights';
 import { planBounds } from './shell';
 import { DPR_CAP, pickTier, type Tier } from './tier';
@@ -56,6 +57,11 @@ export interface Viewer {
   setWalkLeaves(leaves: WalkLeaf[]): void;
   /** What Walk does when the walker walks into a closed door (open it); set before Walk loads. */
   onWalkDoor(fn: (id: string) => void): void;
+  /**
+   * The flat to start in (its id): Top and Orbit frame it, and Walk stands just inside its main
+   * door (the walker moves there now if Walk has loaded). Drive is not affected.
+   */
+  startIn(flatId: string): void;
 }
 
 /** Longest step an animation takes in one frame (a stalled tab must not jump). */
@@ -127,7 +133,8 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = FLOOR
   const bounds = planBounds(plan);
   createLights(scene, tier, bounds, requestRender);
 
-  const rigs: Partial<Record<View, ViewRig>> = { top: createTop(canvas, bounds), orbit: createOrbit(canvas, bounds) };
+  const framing: FramingRig[] = [createTop(canvas, bounds), createOrbit(canvas, bounds)];
+  const rigs: Partial<Record<View, ViewRig>> = { top: framing[0], orbit: framing[1] };
   let view: View = 'orbit';
   let active: ViewRig = rigs.orbit!;
   active.controls.enabled = true;
@@ -200,6 +207,7 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = FLOOR
   let walkLeaves: WalkLeaf[] = [];
   let walkDoor: ((id: string) => void) | null = null;
   let walkRig: WalkRig | null = null;
+  let walkFlat: string | undefined;
 
   return {
     renderer,
@@ -218,6 +226,7 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = FLOOR
           walkRig ??= createWalk(canvas.parentElement ?? document.body, plan, requestRender, {
             leaves: walkLeaves,
             onDoor: (id) => walkDoor?.(id),
+            startFlat: walkFlat,
           });
           rig = rigs.walk ??= walkRig;
           rig.resize(canvas.clientWidth, canvas.clientHeight);
@@ -268,6 +277,13 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = FLOOR
     },
     onWalkDoor(fn) {
       walkDoor = fn;
+    },
+    startIn(flatId) {
+      const b = flatBounds(plan, flatId);
+      for (const r of framing) r.frame(b);
+      walkFlat = flatId;
+      walkRig?.startAt(flatId);
+      requestRender();
     },
     onFrame(fn) {
       frameFns.add(fn);
