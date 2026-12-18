@@ -8,6 +8,8 @@ import { flatBounds, resolveStartFlat, START_FLAT_KEY } from '../src/views/start
 import { mountStartIn } from '../src/ui/startIn';
 import { installFakeDom, uninstallFakeDom, fieldByLabel, type FakeElement } from './fakeDom';
 import type { Vec2 } from '../src/plan/types';
+import { createOrbit } from '../src/views/views';
+import { type PerspectiveCamera, Vector3 } from 'three/webgpu';
 
 const flats = FLOOR.flats;
 
@@ -143,5 +145,41 @@ describe('the Start in control', () => {
     const one = [flats.find((f) => f.id === 'own')!];
     const root = mountStartIn(host as unknown as HTMLElement, { flats: one, value: 8, storage: memStorage(), onPick: () => {} }).root as unknown as FakeElement;
     expect(root.hidden).toBe(true);
+  });
+});
+
+describe('Orbit frames the start-in flat', () => {
+  /** Enough of a canvas for OrbitControls under Node. */
+  const dom = () => {
+    const el = { style: {}, addEventListener() {}, removeEventListener() {}, setPointerCapture() {}, releasePointerCapture() {} } as Record<string, unknown>;
+    el.getRootNode = () => el;
+    el.ownerDocument = el;
+    return el as unknown as HTMLElement;
+  };
+
+  it.each([
+    [1.6, 3],
+    [0.5, 3],
+    [1, 8],
+    [0.46, 1],
+  ])('at aspect %s the whole of flat %s is in view with a margin', (aspect, n) => {
+    const rig = createOrbit(dom(), planBounds(FLOOR));
+    rig.resize(aspect * 1000, 1000);
+    const f = flats.find((x) => x.number === n)!;
+    const b = flatBounds(FLOOR, f.id);
+    rig.frame(b);
+    const cam = rig.camera as PerspectiveCamera;
+    cam.updateMatrixWorld();
+    let most = 0;
+    for (const x of [b.minX, b.maxX])
+      for (const z of [b.minZ, b.maxZ])
+        for (const y of [0, FLOOR.ceiling / 1000]) {
+          const p = new Vector3(x, y, z).project(cam);
+          most = Math.max(most, Math.abs(p.x), Math.abs(p.y));
+          expect(p.z).toBeLessThan(1);
+        }
+    // in view with ~15% margin, and not lost in the middle either
+    expect(most).toBeLessThanOrEqual(1 / 1.1);
+    expect(most).toBeGreaterThan(0.7);
   });
 });

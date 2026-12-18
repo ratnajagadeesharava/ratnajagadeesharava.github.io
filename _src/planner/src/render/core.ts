@@ -6,7 +6,8 @@
  * - stair: two flights (nominal riser 150 mm, tread 280 mm, as many steps as fit the well's
  *   length) with a mid landing at half the ceiling height and a 900 mm handrail;
  * - void: a 1000 mm railing on its edge (the floor and ceiling over it are the shell's concern);
- * - shafts (fire, electrical, EB panel, communication): a steel access door on the corridor face.
+ * - shafts (fire, electrical, EB panel, communication): a steel access door on the object's `door`
+ *   line (its corridor side), through the wall it lies in, proud of the corridor face.
  *
  * Everything is merged per material: at most one mesh each for steel, the lift door panels and
  * the stone of the stairs.
@@ -28,7 +29,7 @@ import {
 } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DOOR_H, INT_WALL } from '../plan/constants';
-import type { CoreObject, Plan, Vec2 } from '../plan/types';
+import type { CoreObject, Plan, Vec2, Wall } from '../plan/types';
 
 const M = 1 / 1000;
 
@@ -58,8 +59,8 @@ export const VOID_RAIL_H = 1000;
 const VOID_POST_STEP = 1500;
 
 /**
- * Shaft walls are assumed partition-thick: the access door spans from the shaft's poly edge to
- * just proud of a wall this thick, so it shows on the corridor face.
+ * A shaft's access door spans its wall, from the door line to just proud of the corridor face:
+ * the wall's thickness is the plan's (wallThicknessAt), this when no plan wall is found.
  */
 const SHAFT_WALL = INT_WALL;
 const SHAFT_DOOR_W = 750;
@@ -367,19 +368,37 @@ function voidRailing(o: CoreObject, out: Parts): void {
   }
 }
 
-function shaftDoor(o: CoreObject, ceiling: number, out: Parts): void {
-  const { a, b } = accessEdge(o.poly);
+/**
+ * The thickness of the plan wall a door line lies in: the wall whose centre line is within half
+ * its thickness of the line's midpoint and that runs past it; INT_WALL if there is none.
+ */
+export function wallThicknessAt(walls: Wall[], door: { a: Vec2; b: Vec2 }): number {
+  const m = { x: (door.a.x + door.b.x) / 2, z: (door.a.z + door.b.z) / 2 };
+  let best: Wall | null = null;
+  for (const w of walls) {
+    const L = len2(sub(w.b, w.a));
+    if (L < 1) continue;
+    const { d, s } = onSegment(m, w.a, w.b);
+    if (d <= w.thickness / 2 + 1 && s >= -1 && s <= L + 1 && (!best || w.thickness > best.thickness)) best = w;
+  }
+  return best ? best.thickness : SHAFT_WALL;
+}
+
+function shaftDoor(o: CoreObject, plan: Plan, out: Parts): void {
+  // the door line from the plan (the corridor side), else the edge the corridor is drawn on
+  const { a, b } = o.door ?? accessEdge(o.poly);
   const L = len2(sub(b, a));
   const W = Math.min(L - 200, o.kind === 'eb-panel' ? EB_DOOR_W : SHAFT_DOOR_W);
   if (W < 300) return;
   const t = unit(sub(b, a));
   const n = outward(a, b, polyCentre(o.poly));
-  const H = Math.min(DOOR_H, ceiling - 300);
+  const T = wallThicknessAt(plan.walls, { a, b });
+  const H = Math.min(DOOR_H, plan.ceiling - 300);
   const mid = along(a, t, L / 2);
-  // spans from the poly edge to 10 mm proud of the wall's corridor face
-  out.steel.push(slab(along(mid, n, SHAFT_WALL / 2), t, W, SHAFT_WALL + 20, 0, H));
+  // spans from the door line (the wall's shaft face) to 10 mm proud of its corridor face
+  out.steel.push(slab(along(mid, n, T / 2), t, W, T + 20, 0, H));
   // a handle near one side
-  const handle = along(along(mid, t, W / 2 - 120), n, SHAFT_WALL + 10 + 15);
+  const handle = along(along(mid, t, W / 2 - 120), n, T + 10 + 15);
   out.steel.push(slab(handle, t, 25, 30, 950, 1150));
 }
 
@@ -395,7 +414,7 @@ export function buildCore(plan: Plan): CoreLook {
     if (o.kind === 'lift') lift(o, parts);
     else if (o.kind === 'stair') stair(o, plan.ceiling, parts);
     else if (o.kind === 'void') voidRailing(o, parts);
-    else shaftDoor(o, plan.ceiling, parts);
+    else shaftDoor(o, plan, parts);
   }
   const root = new Group();
   root.name = 'core';

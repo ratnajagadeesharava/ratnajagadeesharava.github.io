@@ -7,6 +7,8 @@ import { LOBBY_LIFT, liftOf } from './plan/floor/core';
 import { createViewer } from './render/renderer';
 import { fitSunShadow, setSun } from './render/lights';
 import { buildShell } from './render/shell';
+import { buildCore } from './render/core';
+import { createFloorLabels } from './render/labels';
 import { createFurniture } from './render/furniture';
 import { createOverlays } from './render/overlays';
 import { attachPointer } from './interact/pointer';
@@ -117,6 +119,9 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
 
   const shell = buildShell(plan, store.get(), viewer.requestRender);
   viewer.scene.add(shell.root);
+  // lift doors and cars, staircases, void railings, shaft doors (casting and taking shadows as the walls do)
+  const core = buildCore(plan);
+  viewer.scene.add(core.root);
   setSun(store.get().sunAngle);
 
   // the plan's walls, doors, fittings and closed core spaces, inside its outline
@@ -258,6 +263,11 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
   stage.append(driveHud, driveSay);
   // where-am-I, top centre: the walker's room in Walk, the car's while driving
   const where = mountWhereLabel(stage, plan);
+  // flat numbers and core names over Top and Orbit
+  const floorLabels = createFloorLabels(viewer, plan, labelRoot);
+  viewer.onView(() => floorLabels.update());
+  /** DEV: the last drawn frame's draw calls (shadow and AO passes included). */
+  const stats = { drawCalls: 0 };
   // after every drawn frame: the walker or the car moved, or the view changed
   viewer.onRender(() => {
     if (viewer.view() === 'walk') {
@@ -265,6 +275,8 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
       where.show({ x: c.x * 1000, z: c.z * 1000 });
     } else where.show(drive?.enabled() ? drive.pose() : null);
     followYou();
+    floorLabels.update();
+    if (import.meta.env.DEV) stats.drawCalls = viewer.renderer.info.render.drawCalls;
   });
   const driveLoaded = new Set<(d: Drive) => void>();
   const driveControl: DriveControl = {
@@ -412,6 +424,7 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
       pointer.select(p.id);
       return p.id;
     };
+    (window as unknown as { __plannerStats: unknown }).__plannerStats = stats;
     (window as unknown as { __planner: unknown }).__planner = {
       viewer,
       shell,
@@ -426,6 +439,8 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
       doors,
       fronts,
       leaves,
+      core,
+      floorLabels,
       mood: moodControl,
       addPiece,
       frames: () => viewer.frames(),

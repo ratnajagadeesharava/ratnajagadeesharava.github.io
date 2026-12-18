@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Box3, type Mesh } from 'three/webgpu';
 import { CEILING } from '../src/plan/constants';
-import type { CoreObject, Plan, Vec2 } from '../src/plan/types';
+import type { CoreObject, Plan, Vec2, Wall } from '../src/plan/types';
+import { FLOOR } from '../src/plan/floor';
 import { accessEdge, buildCore, stairFlights } from '../src/render/core';
 
 const rect = (x0: number, z0: number, x1: number, z1: number): Vec2[] => [
@@ -163,5 +164,84 @@ describe('buildCore', () => {
     for (const m of meshes(core.root)) m.geometry.addEventListener('dispose', () => disposed++);
     core.dispose();
     expect(disposed).toBe(meshes(core.root).length);
+  });
+});
+
+// ---- on the real floor --------------------------------------------------------------------
+
+describe('buildCore on FLOOR', () => {
+  const shafts = FLOOR.core.filter((o) => o.kind.startsWith('shaft') || o.kind === 'eb-panel');
+  const centre = (poly: Vec2[]) => ({
+    x: poly.reduce((s, p) => s + p.x, 0) / poly.length,
+    z: poly.reduce((s, p) => s + p.z, 0) / poly.length,
+  });
+
+  /** The plan wall the door line lies in (centre line within half its thickness, overlapping along it). */
+  function wallOf(door: { a: Vec2; b: Vec2 }): Wall | undefined {
+    const m = { x: (door.a.x + door.b.x) / 2, z: (door.a.z + door.b.z) / 2 };
+    return FLOOR.walls.find((w) => {
+      const vertical = Math.abs(w.a.x - w.b.x) < 1e-6;
+      const across = vertical ? Math.abs(m.x - w.a.x) : Math.abs(m.z - w.a.z);
+      const lo = vertical ? Math.min(w.a.z, w.b.z) : Math.min(w.a.x, w.b.x);
+      const hi = vertical ? Math.max(w.a.z, w.b.z) : Math.max(w.a.x, w.b.x);
+      const s = vertical ? m.z : m.x;
+      return across <= w.thickness / 2 + 1 && s >= lo && s <= hi;
+    });
+  }
+
+  it('every shaft has a door line in a plan wall', () => {
+    expect(shafts.length).toBeGreaterThanOrEqual(8);
+    for (const o of shafts) {
+      expect(o.door, o.id).toBeDefined();
+      expect(wallOf(o.door!), o.id).toBeDefined();
+    }
+  });
+
+  it('puts each shaft door on its door line, standing out of the wall on the corridor side', () => {
+    for (const o of shafts) {
+      const door = o.door!;
+      const w = wallOf(door)!;
+      const only = buildCore({ ...FLOOR, core: [o] });
+      const box = new Box3().setFromObject(meshes(only.root)[0]!);
+      const vertical = Math.abs(door.a.x - door.b.x) < 1e-6;
+      const c = centre(o.poly);
+      if (vertical) {
+        const line = door.a.x;
+        const out = line < c.x ? -1 : 1;
+        const face = w.a.x + (out * w.thickness) / 2;
+        // reaches back to the door line and past the corridor face
+        expect(box.min.x * 1000, o.id).toBeLessThanOrEqual(Math.max(line, face) + 1);
+        expect(box.max.x * 1000, o.id).toBeGreaterThanOrEqual(Math.min(line, face) - 1);
+        if (out < 0) expect(box.min.x * 1000, o.id).toBeLessThan(face);
+        else expect(box.max.x * 1000, o.id).toBeGreaterThan(face);
+        // along the door line, within it
+        expect(box.min.z * 1000, o.id).toBeGreaterThanOrEqual(Math.min(door.a.z, door.b.z) - 1);
+        expect(box.max.z * 1000, o.id).toBeLessThanOrEqual(Math.max(door.a.z, door.b.z) + 1);
+      } else {
+        const line = door.a.z;
+        const out = line < c.z ? -1 : 1;
+        const face = w.a.z + (out * w.thickness) / 2;
+        if (out < 0) expect(box.min.z * 1000, o.id).toBeLessThan(face);
+        else expect(box.max.z * 1000, o.id).toBeGreaterThan(face);
+        expect(box.min.x * 1000, o.id).toBeGreaterThanOrEqual(Math.min(door.a.x, door.b.x) - 1);
+        expect(box.max.x * 1000, o.id).toBeLessThanOrEqual(Math.max(door.a.x, door.b.x) + 1);
+      }
+    }
+  });
+
+  it("each staircase's floor landing is at its door end (the mid landing at the far end)", () => {
+    const stairs = FLOOR.core.filter((o) => o.kind === 'stair');
+    expect(stairs).toHaveLength(2);
+    for (const o of stairs) {
+      const s = stairFlights(o.poly, FLOOR.ceiling, o.door);
+      const m = { x: (o.door!.a.x + o.door!.b.x) / 2, z: (o.door!.a.z + o.door!.b.z) / 2 };
+      const zs = o.poly.map((p) => p.z);
+      const run = Math.max(...zs) - Math.min(...zs);
+      const landingZ = (s.landing.z0 + s.landing.z1) / 2;
+      expect(Math.abs(landingZ - m.z), o.id).toBeGreaterThan(run / 2);
+      // the first step up is nearer the door than the mid landing
+      const first = s.flights[0].treads[0]!;
+      expect(Math.abs((first.z0 + first.z1) / 2 - m.z), o.id).toBeLessThan(Math.abs(landingZ - m.z));
+    }
   });
 });

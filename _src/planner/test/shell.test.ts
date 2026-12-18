@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BufferAttribute } from 'three/webgpu';
-import { defaultLayout } from '../src/layout/defaults';
+import { defaultLayout, FLOOR_TINT } from '../src/layout/defaults';
+import { FLOOR } from '../src/plan/floor';
+import { pointInPolygon } from '../src/plan/derive';
+import type { Vec2 } from '../src/plan/types';
+import { floorFinishOf } from '../src/render/floors';
 import { UNIT8 } from '../src/plan/unit8';
 import { buildShell, darker } from '../src/render/shell';
-import { Box3, Color, type Mesh } from 'three/webgpu';
+import { Box3, Color, type Mesh, type MeshStandardNodeMaterial, type Object3D } from 'three/webgpu';
 
 describe('buildShell', () => {
   it('renders the neighbouring context as flat, opaque, shadowless footprints with an outline', () => {
@@ -64,5 +68,84 @@ describe('buildShell', () => {
     // skirting tops out at 100 mm
     expect(has(darker('#2f6f4f'), 0.1 + 1e-6)).toBe(true);
     expect(has('#2f6f4f', 3)).toBe(true);
+  });
+});
+
+// ---- the whole floor: floors merged by finish, nothing over the open-to-sky voids
+
+describe('buildShell on FLOOR', () => {
+  const floorMeshes = (root: Object3D) => {
+    const out: Mesh[] = [];
+    root.traverse((o) => {
+      if ((o as Mesh).isMesh && o.name.startsWith('floors:')) out.push(o as Mesh);
+    });
+    return out;
+  };
+  /** Does a horizontal mesh's triangle cover plan point p (mm)? */
+  const covers = (m: Mesh, p: Vec2) => {
+    const pos = m.geometry.getAttribute('position');
+    const idx = m.geometry.getIndex();
+    const n = idx ? idx.count : pos.count;
+    const v = (k: number) => {
+      const i = idx ? idx.getX(k) : k;
+      return { x: pos.getX(i) * 1000, z: pos.getZ(i) * 1000 };
+    };
+    for (let t = 0; t < n; t += 3) if (pointInPolygon(p, [v(t), v(t + 1), v(t + 2)])) return true;
+    return false;
+  };
+  const voids = FLOOR.core.filter((o) => o.kind === 'void');
+  /** A point well inside each void (its bounding box centre is inside for these). */
+  const inVoid = voids.map((o) => {
+    const xs = o.poly.map((p) => p.x);
+    const zs = o.poly.map((p) => p.z);
+    return { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: Math.min(...zs) + 300 };
+  });
+
+  it('draws every room floor in at most 10 meshes', () => {
+    const shell = buildShell(FLOOR, defaultLayout('A', FLOOR));
+    const ms = floorMeshes(shell.root);
+    expect(ms.length).toBeGreaterThan(0);
+    expect(ms.length).toBeLessThanOrEqual(10);
+    // every room is in exactly one of them
+    const ids = ms.flatMap((m) => m.userData.rooms as string[]);
+    expect(ids.sort()).toEqual(FLOOR.rooms.map((r) => r.id).sort());
+  });
+
+  it('has no floor, ceiling or plinth over an open-to-sky void', () => {
+    expect(voids).toHaveLength(2);
+    const shell = buildShell(FLOOR, defaultLayout('A', FLOOR));
+    inVoid.forEach((p, i) => expect(pointInPolygon(p, voids[i]!.poly)).toBe(true));
+    const flat = [...floorMeshes(shell.root), shell.root.getObjectByName('ceiling') as Mesh];
+    for (const m of flat) for (const p of inVoid) expect(covers(m, p), m.name).toBe(false);
+    // the plinth's top face
+    const plinth = shell.root.getObjectByName('plinth') as Mesh;
+    for (const p of inVoid) expect(covers(plinth, p)).toBe(false);
+    // ... but they still cover the rooms
+    const kitchen = FLOOR.rooms.find((r) => r.id === 'kitchen')!;
+    const k = { x: (kitchen.poly[0]!.x + kitchen.poly[2]!.x) / 2, z: (kitchen.poly[0]!.z + kitchen.poly[2]!.z) / 2 };
+    expect(covers(shell.root.getObjectByName('ceiling') as Mesh, k)).toBe(true);
+  });
+
+  it('a new floor moves only that room, rebuilding only the groups it left and joined', () => {
+    const onChange = vi.fn();
+    const shell = buildShell(FLOOR, defaultLayout('A', FLOOR), onChange);
+    const before = floorMeshes(shell.root);
+    const wood = before.find((m) => (m.userData.rooms as string[]).includes('master'))!;
+    const untouched = before.filter((m) => m !== wood);
+    const geos = new Map(untouched.map((m) => [m, m.geometry]));
+    shell.setFloor('master', 'marble', '#123456');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const after = floorMeshes(shell.root);
+    const now = after.find((m) => (m.userData.rooms as string[]).includes('master'))!;
+    expect(now).not.toBe(wood);
+    expect(now.userData.rooms).toEqual(['master']);
+    expect(floorFinishOf(now.material as MeshStandardNodeMaterial)).toBe('marble');
+    expect((wood.userData.rooms as string[]).includes('master')).toBe(false);
+    for (const [m, g] of geos) expect(m.geometry).toBe(g);
+    expect(after.length).toBe(before.length + 1);
+    // back to its own: the one-room group goes away
+    shell.setFloor('master', 'wood', FLOOR_TINT.wood);
+    expect(floorMeshes(shell.root).length).toBe(before.length);
+    expect(floorMeshes(shell.root).find((m) => (m.userData.rooms as string[]).includes('master'))).toBe(wood);
   });
 });

@@ -1,7 +1,9 @@
 /**
  * The flat's static shell, generated once from the plan: paintable walls (one
- * merged mesh with a per-face colour range), window glass, one floor per room,
- * the ceiling, fixed obstacles, slabs and the neighbouring context massing.
+ * merged mesh with a per-face colour range), window glass, the room floors merged into
+ * one mesh per finish and tint (a repaint rebuilds only the groups the room left and
+ * joined), the ceiling, fixed obstacles, slabs and the neighbouring context massing.
+ * The ceiling and plinth are open over the core's open-to-sky voids.
  *
  * World units are metres: world x = plan x, world z = plan z, y up.
  * Setters change GPU data and then call buildShell's onChange (the viewer's requestRender).
@@ -17,6 +19,7 @@ import {
   LineBasicNodeMaterial,
   LineSegments,
   Mesh,
+  Path,
   MeshStandardNodeMaterial,
   Shape,
   ShapeGeometry,
@@ -29,7 +32,7 @@ import { wallSpans } from '../plan/wallSpans';
 import type { FloorFinish, Plan, RoomId, Vec2, Wall } from '../plan/types';
 import { DEFAULT_WALL, FLOOR_TINT } from '../layout/defaults';
 import type { Layout } from '../layout/types';
-import { floorFinishOf, floorMaterial, setFloorTint } from './floors';
+import { floorMaterial, setFloorTint } from './floors';
 import type { Bounds } from './lights';
 import { SKIRTING_H } from '../play/constants';
 
@@ -163,9 +166,16 @@ class TriBuilder {
   }
 }
 
-/** A flat polygon in the plan, extruded from y0 to y1 (mm), as a world-space geometry. */
-function prism(poly: Vec2[], y0: number, y1: number): BufferGeometry {
+/** A plan polygon as a shape in (x, -z), with holes. */
+function planShape(poly: Vec2[], holes: Vec2[][] = []): Shape {
   const shape = new Shape(poly.map((p) => new Vector2(p.x * M, -p.z * M)));
+  for (const h of holes) shape.holes.push(new Path(h.map((p) => new Vector2(p.x * M, -p.z * M))));
+  return shape;
+}
+
+/** A flat polygon in the plan (with holes), extruded from y0 to y1 (mm), as a world-space geometry. */
+function prism(poly: Vec2[], y0: number, y1: number, holes: Vec2[][] = []): BufferGeometry {
+  const shape = planShape(poly, holes);
   const g = new ExtrudeGeometry(shape, { depth: (y1 - y0) * M, bevelEnabled: false });
   // shape (x, -z) with depth along +Z → world (x, y, z) with depth along +y
   g.rotateX(-Math.PI / 2);
@@ -173,10 +183,9 @@ function prism(poly: Vec2[], y0: number, y1: number): BufferGeometry {
   return g;
 }
 
-/** A flat polygon at height y (mm) facing up, or down. */
-function flatPoly(poly: Vec2[], y: number, down = false): BufferGeometry {
-  const shape = new Shape(poly.map((p) => new Vector2(p.x * M, -p.z * M)));
-  const g = new ShapeGeometry(shape);
+/** A flat polygon (with holes) at height y (mm) facing up, or down. */
+function flatPoly(poly: Vec2[], y: number, down = false, holes: Vec2[][] = []): BufferGeometry {
+  const g = new ShapeGeometry(planShape(poly, holes));
   // shape (x, -z) in the XY plane → world (x, 0, z), facing +y
   g.rotateX(-Math.PI / 2);
   g.translate(0, y * M, 0);
@@ -352,21 +361,54 @@ export function buildShell(plan: Plan, layout: Layout, onChange: () => void = ()
   const colorAttr = walls.geometry.getAttribute('color') as BufferAttribute;
   const tmp = new Color();
 
-  // ---- floors, one mesh per room
-  const floors = new Map<RoomId, Mesh<BufferGeometry, MeshStandardNodeMaterial>>();
+  // ---- floors: one mesh per finish and tint (a handful for the whole floor, not one per room)
+  const groups = new Map<string, Mesh<BufferGeometry, MeshStandardNodeMaterial>>();
+  const roomFloor = new Map<RoomId, { finish: FloorFinish; tint: string }>();
+  const roomGeo = new Map<RoomId, BufferGeometry>();
+  const keyOf = (f: { finish: FloorFinish; tint: string }) => `${f.finish}:${f.tint.toLowerCase()}`;
   for (const r of plan.rooms) {
-    const f = layout.floors[r.id] ?? { finish: r.floor, tint: FLOOR_TINT[r.floor] };
-    const m = new Mesh(flatPoly(r.poly, 0), floorMaterial(f.finish, f.tint));
-    m.name = `floor:${r.id}`;
-    m.receiveShadow = true;
-    floors.set(r.id, m);
-    root.add(m);
+    roomFloor.set(r.id, layout.floors[r.id] ?? { finish: r.floor, tint: FLOOR_TINT[r.floor] });
+    roomGeo.set(r.id, flatPoly(r.poly, 0));
+  }
+  /** Rebuilds one group's merged geometry from its rooms (creating or dropping its mesh). */
+  const rebuildFloor = (key: string, f: { finish: FloorFinish; tint: string }) => {
+    const rooms = plan.rooms.filter((r) => keyOf(roomFloor.get(r.id)!) === key).map((r) => r.id);
+    let m = groups.get(key);
+    if (!rooms.length) {
+      if (m) {
+        m.removeFromParent();
+        m.geometry.dispose();
+        m.material.dispose();
+        groups.delete(key);
+      }
+      return;
+    }
+    const g = mergeGeometries(rooms.map((id) => roomGeo.get(id)!));
+    if (!g) throw new Error(`shell: could not merge the ${key} floors`);
+    g.computeBoundingSphere();
+    if (m) {
+      m.geometry.dispose();
+      m.geometry = g;
+    } else {
+      m = new Mesh(g, floorMaterial(f.finish, f.tint));
+      m.name = `floors:${key}`;
+      m.receiveShadow = true;
+      groups.set(key, m);
+      root.add(m);
+    }
+    m.userData.rooms = rooms;
+  };
+  {
+    const seen = new Map<string, { finish: FloorFinish; tint: string }>();
+    for (const f of roomFloor.values()) seen.set(keyOf(f), f);
+    for (const [k, f] of seen) rebuildFloor(k, f);
   }
 
-  // ---- ceiling (shown only in Walk)
+  // ---- ceiling (shown only in Walk); it, like the plinth, is open over the open-to-sky voids
   const outline = flatOutline(plan);
+  const voids = plan.core.filter((o) => o.kind === 'void' && o.poly.length >= 3).map((o) => o.poly);
   const ceilingMat = new MeshStandardNodeMaterial({ color: layout.ceilingColor, roughness: 0.95, metalness: 0 });
-  const ceiling = new Mesh(flatPoly(outline, plan.ceiling, true), ceilingMat);
+  const ceiling = new Mesh(flatPoly(outline, plan.ceiling, true, voids), ceilingMat);
   ceiling.name = 'ceiling';
   ceiling.visible = false;
   root.add(ceiling);
@@ -386,7 +428,7 @@ export function buildShell(plan: Plan, layout: Layout, onChange: () => void = ()
   // ---- slabs, plus a plinth under the whole flat so it reads as a cut-away floor
   {
     const slabGeo = mergeGeometries(plan.slabs.map((s) => prism(s.poly, -SLAB_T, -1)));
-    const plinthGeo = prism(outline, -SLAB_T - 2, -2);
+    const plinthGeo = prism(outline, -SLAB_T - 2, -2, voids);
     if (slabGeo) {
       const m = new Mesh(slabGeo, new MeshStandardNodeMaterial({ color: SLAB, roughness: 0.9, metalness: 0 }));
       m.name = 'slabs';
@@ -456,14 +498,25 @@ export function buildShell(plan: Plan, layout: Layout, onChange: () => void = ()
       onChange();
     },
     setFloor(room, finish, tint) {
-      const m = floors.get(room);
-      if (!m) return;
-      if (floorFinishOf(m.material) === finish) {
-        setFloorTint(m.material, tint);
-      } else {
-        const old = m.material;
-        m.material = floorMaterial(finish, tint);
-        old.dispose();
+      const was = roomFloor.get(room);
+      if (!was) return;
+      const next = { finish, tint };
+      const from = keyOf(was);
+      const to = keyOf(next);
+      if (from !== to) {
+        const only = groups.get(from);
+        if (only && (only.userData.rooms as RoomId[]).length === 1 && !groups.has(to) && was.finish === finish) {
+          // the room's own group just changes tint: a uniform write, no rebuild
+          setFloorTint(only.material, tint);
+          groups.delete(from);
+          groups.set(to, only);
+          only.name = `floors:${to}`;
+          roomFloor.set(room, next);
+        } else {
+          roomFloor.set(room, next);
+          rebuildFloor(from, was);
+          rebuildFloor(to, next);
+        }
       }
       onChange();
     },

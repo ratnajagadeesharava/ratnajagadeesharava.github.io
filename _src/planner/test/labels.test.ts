@@ -128,4 +128,25 @@ describe('floor labels', () => {
     l.update();
     for (const s of spans()) expect(s.style.opacity).toBe('0');
   });
+
+  it('dispose removes the label layer', () => {
+    const l = createFloorLabels(viewer, floorPlan(), root as unknown as HTMLElement);
+    expect(spans()).toHaveLength(4);
+    l.dispose();
+    expect(spans()).toHaveLength(0);
+    expect(root.children).toHaveLength(0);
+  });
+
+  it("on a one-flat plan shows only that flat's label, by its own name", () => {
+    const one: Plan = { ...floorPlan(), flats: [{ id: 'f6', number: 6, poly: sq(0, 0, 11000, 9000), entry: 'd', label: 'F006' }] };
+    const l = createFloorLabels(viewer, one, root as unknown as HTMLElement);
+    l.update();
+    expect(spans().map((s) => s.textContent)).toEqual(['F006']);
+    // without a label it is "Flat N"
+    l.dispose();
+    const { label: _unused, ...f6 } = one.flats[0]!;
+    const plain: Plan = { ...one, flats: [f6] };
+    createFloorLabels(viewer, plain, root as unknown as HTMLElement);
+    expect(spans().map((s) => s.textContent)).toEqual(['Flat 6']);
+  });
 });

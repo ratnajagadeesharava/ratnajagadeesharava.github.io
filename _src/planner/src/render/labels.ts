@@ -1,10 +1,12 @@
 /**
- * HTML labels over the floor: "Flat N" at each flat's centre and each core object's name
- * (Lift, Staircase, Fire shaft …) at its centre, at ceiling height. Shown in Top and Orbit,
+ * HTML labels over the floor: "Flat N" (or the flat's own label) at each flat's centre and each
+ * core object's name (Lift, Staircase, Fire shaft …) at its centre, at ceiling height. A plan of
+ * one flat (the F006 page) shows only that flat's label. Shown in Top and Orbit,
  * hidden in Walk. A label fades out when its area is drawn too small to read: a flat under
  * ~60 px wide on screen, a core object under ~30 px.
  *
- * update() repositions them; call it after each drawn frame (Viewer.onRender).
+ * update() repositions them; call it after each drawn frame (Viewer.onRender) and on a view
+ * switch. dispose() takes them off the page.
  */
 import { type Camera, Vector3 } from 'three/webgpu';
 import type { Plan, Vec2 } from '../plan/types';
@@ -23,6 +25,8 @@ const CORE_GONE = 20;
 
 export interface FloorLabels {
   update(): void;
+  /** Removes the labels' layer from the page. */
+  dispose(): void;
 }
 
 const v = new Vector3();
@@ -66,8 +70,9 @@ export function createFloorLabels(
       gone: core ? CORE_GONE : FLAT_GONE,
     });
   };
-  for (const f of plan.flats) add(`Flat ${f.number}`, f.poly, false);
-  for (const o of plan.core) add(o.name, o.poly, true);
+  // a one-flat plan (the F006 page) names only its flat, by its own label
+  for (const f of plan.flats) add(f.label ?? `Flat ${f.number}`, f.poly, false);
+  if (plan.flats.length !== 1) for (const o of plan.core) add(o.name, o.poly, true);
 
   return {
     update() {
@@ -85,6 +90,9 @@ export function createFloorLabels(
         const o = Math.min(1, Math.max(0, (sw - l.gone) / (l.full - l.gone)));
         l.el.style.opacity = o === 1 ? '1' : o === 0 ? '0' : o.toFixed(2);
       }
+    },
+    dispose() {
+      layer.remove();
     },
   };
 }

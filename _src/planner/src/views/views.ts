@@ -1,4 +1,5 @@
-import { OrthographicCamera, PerspectiveCamera, type Camera } from 'three/webgpu';
+import { OrthographicCamera, PerspectiveCamera, Vector3, type Camera } from 'three/webgpu';
+import { CEILING } from '../plan/constants';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Bounds } from '../render/lights';
@@ -34,6 +35,8 @@ export interface FramingRig extends ViewRig {
 
 /** Extra room around the flat when framing it. */
 const MARGIN = 1.22;
+/** Orbit: the framed flat fills at most 1 / this of the view either way (~15% margin). */
+const ORBIT_MARGIN = 1.15;
 const TOP_HEIGHT = 40;
 
 const centre = (b: Bounds) => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 });
@@ -110,12 +113,39 @@ export function createOrbit(dom: HTMLElement, b: Bounds): FramingRig & { control
   controls.target.set(c.x, 0, c.z);
   controls.enabled = false;
   controls.update();
+  /**
+   * The nearest distance, along the current view direction, at which every corner of x (floor to
+   * ceiling) projects inside the view with ORBIT_MARGIN at the current aspect.
+   */
+  const fitDistance = (x: Bounds) => {
+    const xc = centre(x);
+    const w = new Vector3(Math.sin(polar) * Math.sin(azim), Math.cos(polar), Math.sin(polar) * Math.cos(azim));
+    const right = new Vector3().crossVectors(new Vector3(0, 1, 0), w).normalize();
+    const up = new Vector3().crossVectors(w, right);
+    const tanV = Math.tan(((cam.fov / 2) * Math.PI) / 180);
+    const tanH = tanV * cam.aspect;
+    const q = new Vector3();
+    let d = 0;
+    for (const px of [x.minX, x.maxX])
+      for (const pz of [x.minZ, x.maxZ])
+        for (const py of [0, CEILING / 1000]) {
+          q.set(px - xc.x, py, pz - xc.z);
+          const back = q.dot(w);
+          d = Math.max(d, back + (ORBIT_MARGIN * Math.abs(q.dot(right))) / tanH, back + (ORBIT_MARGIN * Math.abs(q.dot(up))) / tanV);
+        }
+    return d;
+  };
   return {
     camera: cam,
     controls,
     frame(f) {
-      place(f);
       const fc = centre(f);
+      const d = Math.min(controls.maxDistance, Math.max(controls.minDistance, fitDistance(f)));
+      cam.position.set(
+        fc.x + Math.sin(polar) * Math.sin(azim) * d,
+        Math.cos(polar) * d,
+        fc.z + Math.sin(polar) * Math.cos(azim) * d,
+      );
       controls.target.set(fc.x, 0, fc.z);
       controls.update();
     },
