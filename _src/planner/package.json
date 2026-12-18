@@ -7,7 +7,7 @@
     "dev": "vite",
     "dev:full": "vite --mode full",
     "build": "vite build && node scripts/check-budget.mjs",
-    "build:full": "vite build --mode full && node scripts/check-budget.mjs dist-full --allow-context",
+    "build:full": "vite build --mode full && node scripts/check-budget.mjs dist-full --allow-local",
     "preview:full": "vite preview --mode full --outDir dist-full",
     "test": "vitest run"
   },

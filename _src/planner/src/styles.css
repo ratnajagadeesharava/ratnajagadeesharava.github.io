@@ -910,3 +910,27 @@ body {
 .route-wait {
   color: var(--text-dim);
 }
+
+/* where-am-I: the room or part of the floor, top centre in Walk and while driving */
+.where-label {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  max-width: calc(100% - 200px);
+  padding: 4px 12px;
+  border-radius: 999px;
+  font: 600 13px/1.5 system-ui, sans-serif;
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.where-label[hidden] {
+  display: none;
+}

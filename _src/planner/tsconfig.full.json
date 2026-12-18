@@ -1,4 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["src", "test", "vite.config.ts", "reference/floor-context.ts"]
+  "include": ["src", "test", "vite.config.ts", "reference/flat-labels.ts"]
 }

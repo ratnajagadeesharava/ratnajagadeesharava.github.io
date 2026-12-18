@@ -28,6 +28,10 @@ export const CONTEXT_FIXTURE: ContextShell = {
   // the lift door, centred on the main door across the corridor
   openings: [{ id: 'lift-a-door', wallId: 'c-west', kind: 'door', offset: 3840 - 1885, width: LIFT_DOOR_W, height: LIFT_DOOR_H, sill: 0 }],
   floors: [rect(-2230, 2000, -230, 6000), rect(-4345, 3190, -2345, 4490)],
+  areas: [
+    { kind: 'flat', key: 'x', poly: rect(-4345, 3190, -2345, 4490) },
+    { kind: 'corridor', poly: rect(-2230, 2000, -230, 6000) },
+  ],
   lifts: [{ id: 'lift-a', car: rect(-4345, 3190, -2345, 4490), door: { a: v(-2287.5, 3390), b: v(-2287.5, 4290) } }],
   lobby: v(-1230, 2600),
   mainDoorOutside: v(-730, 3840),

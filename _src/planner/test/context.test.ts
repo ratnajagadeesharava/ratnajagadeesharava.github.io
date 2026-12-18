@@ -3,7 +3,7 @@ import { UNIT8 } from '../src/plan/unit8';
 import { buildFitWorld } from '../src/fit/fit';
 import { wallFootprints } from '../src/plan/derive';
 import { contextWorld, fitsLiftCar, liftFlags, liftPose, CAR_FLAG, DIAGONAL_FLAG, HEIGHT_FLAG, WIDE_FLAG } from '../src/context/world';
-import { loadContext } from '../src/context/load';
+import { loadContext, loadFlatLabels } from '../src/context/load';
 import { buildContextShell, CONTEXT_CAP, CONTEXT_FLOOR, CONTEXT_WALL } from '../src/context/shell';
 import { Color } from 'three/webgpu';
 import { driveWorld, collides, type Body } from '../src/play/sweep';
@@ -125,8 +125,16 @@ describe('complete floor (fixture)', () => {
     sh.dispose();
   });
 
-  it('loadContext() is null outside mode "full"', async () => {
+  it('loadContext() gives the complete floor in every build, with the other flats named by key', async () => {
+    const s = await loadContext();
+    const flats = s.areas.filter((a) => a.kind === 'flat');
+    expect(flats).toHaveLength(7);
+    expect(new Set(flats.map((a) => a.key)).size).toBe(7);
+    expect(s.areas.some((a) => a.kind === 'corridor')).toBe(true);
+  });
+
+  it('loadFlatLabels() is empty outside mode "full": no flat numbers in other builds', async () => {
     expect(import.meta.env.MODE).not.toBe('full');
-    expect(await loadContext()).toBeNull();
+    expect(await loadFlatLabels()).toEqual({});
   });
 });

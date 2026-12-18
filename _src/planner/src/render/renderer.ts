@@ -16,7 +16,7 @@ import { createOrbit, createTop, type View, type ViewControls, type ViewRig } fr
 import { createLights, setInterior, setSunShadows } from './lights';
 import { planBounds } from './shell';
 import { DPR_CAP, pickTier, type Tier } from './tier';
-import type { WalkRig } from '../views/walk';
+import type { WalkFloor, WalkRig } from '../views/walk';
 
 export { pickTier, type Tier } from './tier';
 export type { View } from '../views/views';
@@ -54,6 +54,8 @@ export interface Viewer {
   onView(fn: (v: View) => void): () => void;
   /** Extra solids Walk collides with (closed door leaves, plan mm); kept for a Walk not yet loaded. */
   setWalkSolids(polys: Vec2[][]): void;
+  /** The floor Walk moves in: more walls, and whether the flat's outline still holds it in. */
+  setWalkWorld(w: WalkFloor): void;
 }
 
 /** Longest step an animation takes in one frame (a stalled tab must not jump). */
@@ -196,6 +198,7 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
 
   let viewSeq = 0;
   let walkSolids: Vec2[][] = [];
+  let walkFloor: WalkFloor = { solids: [], outline: true };
   let walkRig: WalkRig | null = null;
 
   return {
@@ -212,7 +215,7 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
       if (!rig && v === 'walk') {
         try {
           const { createWalk } = await import('../views/walk');
-          walkRig ??= createWalk(canvas.parentElement ?? document.body, plan, requestRender, walkSolids);
+          walkRig ??= createWalk(canvas.parentElement ?? document.body, plan, requestRender, walkSolids, walkFloor);
           rig = rigs.walk ??= walkRig;
           rig.resize(canvas.clientWidth, canvas.clientHeight);
         } catch (err) {
@@ -259,6 +262,10 @@ export async function createViewer(canvas: HTMLCanvasElement, plan: Plan = UNIT8
     setWalkSolids(polys) {
       walkSolids = polys;
       walkRig?.setSolids(polys);
+    },
+    setWalkWorld(w) {
+      walkFloor = w;
+      walkRig?.setFloor(w);
     },
     onFrame(fn) {
       frameFns.add(fn);

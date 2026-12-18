@@ -24,6 +24,8 @@ import { doorHinge } from './fit/fronts';
 import type { Drive } from './play/drive';
 import type { Routes } from './play/routes';
 import type { ContextWorld } from './context/types';
+import type { FlatLabels } from './context/load';
+import { mountWhereLabel } from './ui/whereAmI';
 
 /** Typing in a form field must not switch looks or doors. */
 function isEditable(t: EventTarget | null): boolean {
@@ -79,25 +81,25 @@ async function main(): Promise<void> {
 
   const world = buildFitWorld(UNIT8);
 
-  // ---- the complete floor: local builds only (mode "full"); the public build drops this branch
+  // ---- the complete floor (lazy chunks): the corridor, the other flats, the lifts and stairs
   let context: ContextWorld | null = null;
-  if (import.meta.env.MODE === 'full') {
-    try {
-      const [{ loadContext }, { contextWorld }, { buildContextShell }] = await Promise.all([
-        import('./context/load'),
-        import('./context/world'),
-        import('./context/shell'),
-      ]);
-      const s = await loadContext();
-      if (s) {
-        context = contextWorld(s, UNIT8);
-        viewer.scene.add(buildContextShell(s).root);
-        // the real shell replaces the neighbouring footprints
-        shell.setContextVisible(false);
-      }
-    } catch (err) {
-      console.error('planner: the complete floor did not load', err);
-    }
+  let flatLabels: FlatLabels = {};
+  try {
+    const [{ loadContext, loadFlatLabels }, { contextWorld }, { buildContextShell }] = await Promise.all([
+      import('./context/load'),
+      import('./context/world'),
+      import('./context/shell'),
+    ]);
+    const s = await loadContext();
+    context = contextWorld(s, UNIT8);
+    viewer.scene.add(buildContextShell(s).root);
+    // the real shell replaces the neighbouring footprints
+    shell.setContextVisible(false);
+    // Walk crosses the whole floor: the floor's walls, and no flat outline
+    viewer.setWalkWorld({ solids: context.solids.flatMap((x) => x.polys), outline: false });
+    flatLabels = await loadFlatLabels();
+  } catch (err) {
+    console.error('planner: the complete floor did not load', err);
   }
   const furniture = createFurniture(viewer);
 
@@ -191,6 +193,15 @@ async function main(): Promise<void> {
   driveSay.setAttribute('aria-live', 'polite');
   stage.append(driveHud, driveSay);
   let drive: Drive | null = null;
+  // where-am-I, top centre: the walker's room in Walk, the car's while driving
+  const where = mountWhereLabel(stage, UNIT8, () => context?.shell.areas ?? [], () => flatLabels);
+  // after every drawn frame: the walker or the car moved, or the view changed
+  viewer.onRender(() => {
+    if (viewer.view() === 'walk') {
+      const c = viewer.camera().position;
+      where.show({ x: c.x * 1000, z: c.z * 1000 });
+    } else where.show(drive?.enabled() ? drive.pose() : null);
+  });
   const driveLoaded = new Set<(d: Drive) => void>();
   const driveControl: DriveControl = {
     get: () => drive,

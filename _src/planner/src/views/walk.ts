@@ -37,16 +37,34 @@ const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight',
 const isEditable = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
+/**
+ * The floor Walk moves in, beyond the flat's own walls: the complete floor's walls, and whether
+ * the flat's outline still holds the walker in (false: out through the main door is allowed).
+ */
+export interface WalkFloor {
+  solids: Vec2[][];
+  outline: boolean;
+}
+
 export interface WalkRig extends ViewRig {
   /** Extra solids on top of the walls and obstacles (closed door leaves); replaces the last set. */
   setSolids(polys: Vec2[][]): void;
+  /** Replaces the floor beyond the flat (the complete floor once it has loaded). */
+  setFloor(f: WalkFloor): void;
+  /** Where the walker stands (plan mm). */
+  position(): Vec2;
 }
 
-export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => void, extra: Vec2[][] = []): WalkRig {
-  const base = walkWorld(
-    [...wallFootprints(plan).map((w) => w.poly), ...plan.obstacles.filter((o) => o.height > 0).map((o) => o.poly)],
-    flatOutline(plan),
-  );
+export function createWalk(
+  host: HTMLElement,
+  plan: Plan,
+  requestRender: () => void,
+  extra: Vec2[][] = [],
+  floor: WalkFloor = { solids: [], outline: true },
+): WalkRig {
+  const own = [...wallFootprints(plan).map((w) => w.poly), ...plan.obstacles.filter((o) => o.height > 0).map((o) => o.poly)];
+  const baseFor = (f: WalkFloor) => walkWorld([...own, ...f.solids], f.outline ? flatOutline(plan) : []);
+  let base = baseFor(floor);
   let world = withSolids(base, extra);
   let leaves = extra;
   const start = walkStart(plan);
@@ -283,6 +301,11 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
       world = withSolids(base, polys);
       leaves = polys;
     },
+    setFloor(f) {
+      base = baseFor(f);
+      world = withSolids(base, leaves);
+    },
+    position: () => pos,
     resize(w, h) {
       cam.aspect = w / Math.max(1, h);
       cam.updateProjectionMatrix();

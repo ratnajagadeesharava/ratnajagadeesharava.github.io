@@ -228,11 +228,7 @@ export function createRoutes(ctx: RoutesContext): Routes {
     const lift = context?.shell.lifts[0];
     if (!p || !context || !lift) return { stopped: !p ? 'Select a piece first' : 'Needs the complete floor' };
     cancel();
-    // only the complete floor needs these: the public build (mode production) emits no chunk for
-    // them, and never gets here anyway (it has no context)
-    const mod = import.meta.env.MODE === 'full' || import.meta.env.MODE === 'test' ? await import('../context/world') : null;
-    if (!mod) return { stopped: 'Needs the complete floor' };
-    const { CAR_FLAG, DIAGONAL_FLAG, liftFlags, liftPose } = mod;
+    const { CAR_FLAG, DIAGONAL_FLAG, liftFlags, liftPose } = await import('../context/world');
     const me: NonNullable<typeof home> = { name: p.name, flags: liftFlags(p), result: null, out: null, rev: -1, checked: false, resolve: null };
     home = me;
     const end = (out: PlayResult): PlayResult => {
