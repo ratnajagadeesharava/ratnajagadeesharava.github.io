@@ -263,6 +263,37 @@ body {
   color: #f87171;
 }
 
+/* ---- floor labels: flat numbers and core names (labels.ts) ---------------- */
+.floor-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.floor-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 2px 8px;
+  border-radius: 8px;
+  font: 600 13px/1.4 var(--font);
+  white-space: nowrap;
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg-card) 80%, transparent);
+  border: 1px solid var(--border);
+  transition: opacity 0.2s ease;
+  will-change: transform, opacity;
+}
+
+.floor-label-core {
+  padding: 1px 6px;
+  font: 500 10px/1.4 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
 #view.measuring {
   cursor: crosshair;
 }
