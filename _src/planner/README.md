@@ -36,6 +36,10 @@ Append `?webgl` to the URL to force the WebGL 2 backend.
 - **Where am I:** in Walk and while driving, a label at the top names the room, or on the rest of the floor the corridor, lift lobby, staircase, lift or another flat.
 - Routes, fronts, glow and material are saved in the layout (v2). v1 layouts and files still load and re-export as v2.
 
+## The F006 page
+
+`/planner/f006/` (`f006/index.html`, entry `src/pages/f006.ts`) runs the same app on F006 alone (`src/plan/f006.ts`). Its layouts are saved under `planner.f006`, apart from the floor page's `planner.v1`, and checked against F006's rooms and walls. It has no lift, so no Moving day; Walk and Drive start inside its main door. The floor page links to it from the foot of Layouts.
+
 ## Complete floor
 
 The complete floor (the corridor, every flat, the stairwells and the lifts) is in `src/context/floor.ts` and loads as a lazy chunk in every build. Walk and Drive cross it: out of the main door, along the corridor and into the other flats (their doorways have no leaves). Moving day uses it to check that your pieces fit the lifts and corridors on the way in.
@@ -50,7 +54,7 @@ npm run preview:full   # serves dist-full/
 
 ## Bundle size (gzip)
 
-`scripts/check-budget.mjs` runs after the build. It sums the JS referenced by `planner/index.html` (initial load), warns above 350 KB and exits 1 above 450 KB. It also fails the build if the local flat labels, or any term of the git-ignored `reference/forbidden.txt` (when present), are found in the output. Sizes are gzip level 9. Lazy chunks are reported separately. Budgets: initial at most 350 KB, the `play` (drive) chunk at most 40 KB.
+`scripts/check-budget.mjs` runs after the build. For each page (`planner/index.html`, `planner/f006/index.html`) it sums the JS that page's HTML references (initial load), warns above 350 KB and exits 1 above 450 KB. It also fails the build if the local flat labels, or any term of the git-ignored `reference/forbidden.txt` (when present), are found in the output. Sizes are gzip level 9. Lazy chunks are reported separately. Budgets: initial at most 350 KB, the `play` (drive) chunk at most 40 KB.
 
 | Chunk | Kind | gzip |
 | --- | --- | --- |

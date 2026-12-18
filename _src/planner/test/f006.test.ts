@@ -66,6 +66,8 @@ describe('F006 plan data', () => {
     expect(plan.flats[0]!.id).toBe('f006');
     expect(plan.flats[0]!.number).toBe(6);
     expect(plan.flats[0]!.entry).toBe('door-main');
+    // its page names it F006 (where am I, the header)
+    expect(plan.flats[0]!.label).toBe('F006');
     expect(plan.core).toEqual([]);
     expect(plan.context).toEqual([]);
     expect(plan.ceiling).toBe(2750);
@@ -76,7 +78,7 @@ describe('F006 plan data', () => {
     const printed: [string, string, number, number][] = [
       ['bed1', 'Bedroom I', ftIn(12, 10), ftIn(10, 0)],
       ['bed2', 'Bedroom II', ftIn(11, 9), ftIn(10, 0)],
-      ['toilet', 'Toilet', ftIn(5, 11), ftIn(6, 8)],
+      ['toilet1', 'Toilet', ftIn(5, 11), ftIn(6, 8)],
       ['master', 'Master bedroom', ftIn(14, 0), ftIn(10, 4)],
       ['toiletM', 'Master toilet', ftIn(5, 11), ftIn(6, 11)],
       ['kitchen', 'Kitchen', ftIn(10, 6), ftIn(6, 7)],
@@ -174,8 +176,8 @@ describe('F006 plan data', () => {
   it('fittings lie inside their rooms and keep clear of door swings', () => {
     const kinds = plan.obstacles.map((o) => o.kind);
     for (const k of ['counter', 'sink', 'wc', 'basin'] as const) expect(kinds, k).toContain(k);
-    expect(plan.obstacles.filter((o) => o.kind === 'wc').map((o) => o.room).sort()).toEqual(['toilet', 'toiletM']);
-    expect(plan.obstacles.filter((o) => o.kind === 'basin').map((o) => o.room).sort()).toEqual(['toilet', 'toiletM']);
+    expect(plan.obstacles.filter((o) => o.kind === 'wc').map((o) => o.room).sort()).toEqual(['toilet1', 'toiletM']);
+    expect(plan.obstacles.filter((o) => o.kind === 'basin').map((o) => o.room).sort()).toEqual(['toilet1', 'toiletM']);
     for (const o of plan.obstacles) {
       const room = roomById(o.room);
       for (const p of o.poly) expect(insideOrNear(p, room.poly), `${o.id} in ${o.room}`).toBe(true);

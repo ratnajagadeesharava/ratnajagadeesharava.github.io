@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FLOOR } from '../src/plan/floor';
 import { UNIT8 } from '../src/plan/unit8';
+import { F006 } from '../src/plan/f006';
 import { whereAt } from '../src/ui/whereAmI';
 import type { Vec2 } from '../src/plan/types';
 
@@ -32,6 +33,10 @@ describe('where am I (the whole floor)', () => {
 
   it('the owner\'s flat alone is still "Flat 8 · <room>"', () => {
     expect(whereAt(UNIT8, centre(UNIT8.rooms.find((r) => r.id === 'master')!.poly))).toBe('Flat 8 · Master bedroom');
+  });
+
+  it('a flat with a display label goes by it: "F006 · <room>"', () => {
+    expect(whereAt(F006, centre(F006.rooms.find((r) => r.id === 'kitchen')!.poly))).toBe('F006 · Kitchen');
   });
 
   it('is null in between (a doorway, inside a wall), so the label keeps its last text', () => {

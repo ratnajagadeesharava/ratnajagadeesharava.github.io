@@ -195,13 +195,14 @@ describe('Drive section (review)', () => {
       onChange: () => () => {},
     }) as unknown as Drive;
 
-  function mount(dc: DriveControl, pieces: Piece[]) {
+  function mount(dc: DriveControl, pieces: Piece[], extra: Partial<PanelContext> = {}) {
     const store = createStore({ ...defaultLayout(), pieces });
     const ctx = {
       store,
       pointer: { selected: () => pieces[0]?.id ?? null },
       measure: { clear() {} },
       viewer: { view: () => 'top' },
+      ...extra,
     } as unknown as PanelContext;
     const sec = mountDrive(dc, ctx);
     const root = sec.root as unknown as FakeElement;
@@ -226,6 +227,17 @@ describe('Drive section (review)', () => {
     m2.button('Carry selected piece').click();
     await flush();
     expect(calls2).toEqual([['q', { lengthwise: false }]]);
+  });
+
+  it('without a lift (the F006 page) there is no Moving day, and a note says why', () => {
+    const d = driveStub([]);
+    const note = 'Moving day needs the lift: it is on the whole-floor page.';
+    const m = mount({ get: () => d, load: async () => d, onLoad() {} }, [piece({ id: 'p' })], { movingDayNote: note });
+    expect(m.button('Moving day')).toBeUndefined();
+    expect(m.root.all().some((e) => e.tagName === 'P' && e.textContent === note)).toBe(true);
+    // the floor page (Moving day present) shows no note
+    const m2 = mount({ get: () => d, load: async () => d, onLoad() {} }, [piece({ id: 'p' })]);
+    expect(m2.root.all().some((e) => e.tagName === 'P' && e.textContent === note)).toBe(false);
   });
 
   it('a Drive that fails to load says so, and the next click tries again', async () => {

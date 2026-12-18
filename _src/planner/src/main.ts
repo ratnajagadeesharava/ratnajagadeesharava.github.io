@@ -1,8 +1,8 @@
 import './styles.css';
 import { Vector3 } from 'three/webgpu';
-import { loadLibrary } from './layout/serialize';
+import { LIBRARY_KEY, loadLibrary } from './layout/serialize';
 import { createStore } from './layout/store';
-import { FLOOR } from './plan/floor';
+import type { Plan } from './plan/types';
 import { LOBBY_LIFT, liftOf } from './plan/floor/core';
 import { createViewer } from './render/renderer';
 import { setSun } from './render/lights';
@@ -64,10 +64,19 @@ function browserStorage(): Storage {
   }
 }
 
-/** The plan the app runs on (one place, so another page can boot the same app with another plan). */
-const PLAN = FLOOR;
+/** What a page changes when it boots the app on its own plan (the F006 page). */
+export interface AppOptions {
+  /** localStorage key of the page's saved layouts (default: the floor page's 'planner.v1'). */
+  storageKey?: string;
+  /** Said in the Drive section when the plan has no lift for Moving day. */
+  movingDayNote?: string;
+  /** A line at the foot of the Layouts section. */
+  layoutsFooter?: () => HTMLElement;
+}
 
-async function main(plan = PLAN): Promise<void> {
+/** Boots the planner on `plan` (each page's entry in src/pages calls it). */
+export async function main(plan: Plan, options: AppOptions = {}): Promise<void> {
+  const storageKey = options.storageKey ?? LIBRARY_KEY;
   const canvas = document.getElementById('view') as HTMLCanvasElement | null;
   const viewer = canvas ? await createViewer(canvas, plan) : null;
   if (!viewer) {
@@ -76,7 +85,7 @@ async function main(plan = PLAN): Promise<void> {
   }
 
   const storage = browserStorage();
-  const { lib, warning } = loadLibrary(storage);
+  const { lib, warning } = loadLibrary(storage, plan, storageKey);
   const store = createStore(lib.layouts[lib.active]!);
   const stage = viewer.dom.parentElement ?? document.body;
   if (warning) showBanner(stage, warning);
@@ -265,7 +274,7 @@ async function main(plan = PLAN): Promise<void> {
 
   const picker = attachWallPicker(viewer, shell, furniture, measure);
   const panel = document.getElementById('panel');
-  const layouts = mountLayouts({ viewer, store, storage, library: lib, bannerHost: stage });
+  const layouts = mountLayouts({ viewer, store, storage, library: lib, bannerHost: stage, plan, storageKey, footer: options.layoutsFooter?.() });
   // phones: the navigation bar over the view, and the sheet folds down when Walk or Drive starts
   const dock = mountNavDock(stage, {
     viewer,
@@ -310,7 +319,7 @@ async function main(plan = PLAN): Promise<void> {
       was = d.enabled();
     });
   });
-  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts, drive: driveControl, routes: (b) => void openRoutes(b), movingDay });
+  if (panel) mountPanel(panel, { viewer, shell, store, world, pointer, measure, picker, top: [layouts], mood: moodControl, fronts, drive: driveControl, routes: (b) => void openRoutes(b), movingDay, movingDayNote: options.movingDayNote });
   viewer.requestRender();
 
   // N switches Day / Evening; in Walk, E opens or closes the door ahead
@@ -390,7 +399,10 @@ async function main(plan = PLAN): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error(err);
-  showMessage(NO_3D);
-});
+/** Runs main and shows the no-3D message if it fails. */
+export function boot(plan: Plan, options?: AppOptions): void {
+  main(plan, options).catch((err: unknown) => {
+    console.error(err);
+    showMessage(NO_3D);
+  });
+}

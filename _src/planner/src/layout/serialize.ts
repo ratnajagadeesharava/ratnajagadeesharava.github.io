@@ -1,13 +1,12 @@
-import type { FloorFinish, RoomId } from '../plan/types';
+import type { FloorFinish, Plan, RoomId } from '../plan/types';
 import { FLOOR } from '../plan/floor';
-import { DEFAULT_CEILING, FACE_IDS, defaultLayout } from './defaults';
+import { DEFAULT_CEILING, defaultLayout, faceIds } from './defaults';
 import { FRONT_SHAPES, MAX_ROUTES, MAX_ROUTE_NAME } from './types';
 import type { Front, Layout, Material, Piece, Route, Shape } from './types';
 import { MAX_HEIGHT_MM, MAX_LENGTH_MM } from '../units/length';
 
 const SHAPES: Shape[] = ['box', 'rounded', 'cylinder', 'lshape', 'bed'];
 const FINISHES: FloorFinish[] = ['tile', 'wood', 'marble', 'cement'];
-const ROOM_IDS = new Set<string>(FLOOR.rooms.map((r) => r.id));
 const MATERIALS: Material[] = ['fabric', 'wood', 'metal', 'plain'];
 const KINDS: Front['kind'][] = ['hinged', 'sliding', 'drawers'];
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -88,10 +87,12 @@ function validatePiece(x: unknown): Piece | null {
   return p;
 }
 
-function repairLayout(x: unknown, notes: Notes): Layout | null {
+function repairLayout(x: unknown, notes: Notes, plan: Plan): Layout | null {
   if (!isObj(x)) return null;
   const fix = (what: string) => notes.repaired.push(what);
-  const base = defaultLayout(typeof x.name === 'string' && x.name ? x.name : 'Plan A');
+  const base = defaultLayout(typeof x.name === 'string' && x.name ? x.name : 'Plan A', plan);
+  const faces = faceIds(plan);
+  const roomIds = new Set<string>(plan.rooms.map((r) => r.id));
   if (x.name !== undefined && typeof x.name !== 'string') fix('name');
   if (x.version !== undefined && x.version !== 1 && x.version !== 2) fix('version');
 
@@ -119,7 +120,7 @@ function repairLayout(x: unknown, notes: Notes): Layout | null {
   if (x.wallColors !== undefined && !isObj(x.wallColors)) fix('wall colours');
   if (isObj(x.wallColors)) {
     for (const [k, v] of Object.entries(x.wallColors)) {
-      if (!FACE_IDS.has(k)) continue;
+      if (!faces.has(k)) continue;
       const c = hex(v);
       if (c === null) fix('a wall colour');
       else wallColors[k] = c;
@@ -137,7 +138,7 @@ function repairLayout(x: unknown, notes: Notes): Layout | null {
   if (x.floors !== undefined && !isObj(x.floors)) fix('floors');
   if (isObj(x.floors)) {
     for (const [k, v] of Object.entries(x.floors)) {
-      if (!ROOM_IDS.has(k)) continue;
+      if (!roomIds.has(k)) continue;
       const tint = isObj(v) ? hex(v.tint) : null;
       if (!isObj(v) || typeof v.finish !== 'string' || !FINISHES.includes(v.finish as FloorFinish) || tint === null) {
         fix('a floor');
@@ -173,18 +174,22 @@ function repairLayout(x: unknown, notes: Notes): Layout | null {
   return { version: 2, name: base.name, pieces, wallColors, ceilingColor, floors, sunAngle, units, routes };
 }
 
-/** Repairs per field; null only when the input is not an object. Migrates version-less and version 1 input to version 2. */
-export function validateLayout(x: unknown): Layout | null {
-  return repairLayout(x, { repaired: [] });
+/**
+ * Repairs per field; null only when the input is not an object. Migrates version-less and version 1
+ * input to version 2. Wall colours and floors are kept for the plan's faces and rooms (the whole floor
+ * unless a page runs on another plan).
+ */
+export function validateLayout(x: unknown, plan: Plan = FLOOR): Layout | null {
+  return repairLayout(x, { repaired: [] }, plan);
 }
 
 export function exportLayout(l: Layout): Blob {
   return new Blob([JSON.stringify(l, null, 2)], { type: 'application/json' });
 }
 
-export function importLayout(text: string): Layout | null {
+export function importLayout(text: string, plan: Plan = FLOOR): Layout | null {
   try {
-    return validateLayout(JSON.parse(text));
+    return validateLayout(JSON.parse(text), plan);
   } catch {
     return null;
   }
@@ -195,26 +200,26 @@ export interface Library {
   layouts: Record<string, Layout>;
 }
 
-const KEY = 'planner.v1';
-const BAK = 'planner.v1.bak';
+/** The floor page's saved layouts; another page keeps its own under its own key (its backup is `<key>.bak`). */
+export const LIBRARY_KEY = 'planner.v1';
 
-function fresh(): Library {
-  const l = defaultLayout();
+function fresh(plan: Plan): Library {
+  const l = defaultLayout('Plan A', plan);
   return { active: l.name, layouts: { [l.name]: l } };
 }
 
-export function loadLibrary(storage: Storage): { lib: Library; warning: string | null } {
+export function loadLibrary(storage: Storage, plan: Plan = FLOOR, key = LIBRARY_KEY): { lib: Library; warning: string | null } {
   let raw: string | null;
   try {
-    raw = storage.getItem(KEY);
+    raw = storage.getItem(key);
   } catch {
-    return { lib: fresh(), warning: 'Saved plans could not be read, so a fresh plan was started.' };
+    return { lib: fresh(plan), warning: 'Saved plans could not be read, so a fresh plan was started.' };
   }
-  if (raw === null) return { lib: fresh(), warning: null };
+  if (raw === null) return { lib: fresh(plan), warning: null };
 
   const backup = () => {
     try {
-      storage.setItem(BAK, raw!);
+      storage.setItem(`${key}.bak`, raw!);
     } catch {
       /* best effort */
     }
@@ -224,18 +229,18 @@ export function loadLibrary(storage: Storage): { lib: Library; warning: string |
     data = JSON.parse(raw);
   } catch {
     backup();
-    return { lib: fresh(), warning: 'Saved plans were unreadable, so a fresh plan was started. The old data was kept as a backup.' };
+    return { lib: fresh(plan), warning: 'Saved plans were unreadable, so a fresh plan was started. The old data was kept as a backup.' };
   }
   if (!isObj(data) || !isObj(data.layouts)) {
     backup();
-    return { lib: fresh(), warning: 'Saved plans were not in the expected format, so a fresh plan was started. The old data was kept as a backup.' };
+    return { lib: fresh(plan), warning: 'Saved plans were not in the expected format, so a fresh plan was started. The old data was kept as a backup.' };
   }
   const layouts: Record<string, Layout> = {};
   const notes: Notes = { repaired: [] };
   let dropped = 0;
-  for (const [key, v] of Object.entries(data.layouts)) {
-    const l = key === '__proto__' ? null : repairLayout(v, notes);
-    if (l) layouts[key] = l;
+  for (const [name, v] of Object.entries(data.layouts)) {
+    const l = name === '__proto__' ? null : repairLayout(v, notes, plan);
+    if (l) layouts[name] = l;
     else dropped++;
   }
   const keys = Object.keys(layouts);
@@ -245,15 +250,15 @@ export function loadLibrary(storage: Storage): { lib: Library; warning: string |
   if (dropped) parts.push(`${dropped} saved plan${dropped > 1 ? 's were' : ' was'} invalid and dropped`);
   if (notes.repaired.length) parts.push(`some saved values were repaired (${[...new Set(notes.repaired)].join(', ')})`);
   const warning = parts.length ? `${parts.join('; ')}. The old data was kept as a backup.` : null;
-  if (keys.length === 0) return { lib: fresh(), warning: warning ?? 'No saved plan was found, so a fresh plan was started.' };
+  if (keys.length === 0) return { lib: fresh(plan), warning: warning ?? 'No saved plan was found, so a fresh plan was started.' };
   const active = typeof data.active === 'string' && Object.hasOwn(layouts, data.active) ? data.active : keys[0]!;
   return { lib: { active, layouts }, warning };
 }
 
 /** Returns an error message, or null on success. Never throws. */
-export function saveLibrary(storage: Storage, lib: Library): string | null {
+export function saveLibrary(storage: Storage, lib: Library, key = LIBRARY_KEY): string | null {
   try {
-    storage.setItem(KEY, JSON.stringify({ active: lib.active, layouts: lib.layouts }));
+    storage.setItem(key, JSON.stringify({ active: lib.active, layouts: lib.layouts }));
     return null;
   } catch (e) {
     return `Could not save: ${e instanceof Error ? e.message : 'storage unavailable'}`;

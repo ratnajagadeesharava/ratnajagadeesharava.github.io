@@ -209,6 +209,29 @@ body {
   outline-offset: 2px;
 }
 
+/* the F006 page: which flat this is, and the way back to the whole floor */
+.brand-flat {
+  margin-left: 4px;
+  color: var(--accent);
+}
+
+.brand-back {
+  margin-left: 8px;
+  font-size: 0.85em;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.brand-back:hover,
+.brand-back:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.page-link a {
+  color: var(--accent);
+}
+
 .message {
   position: absolute;
   inset: 0;

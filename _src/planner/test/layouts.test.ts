@@ -5,6 +5,7 @@ import { createStore } from '../src/layout/store';
 import { addLayout, cleanName, debounce, deleteLayout, nameTaken, NAME_MAX, nextPlanName, renameLayout, uniqueName } from '../src/ui/layouts';
 import { fileStem, isPlannerFile, readLayoutFile } from '../src/io';
 import { importLayout, validateLayout } from '../src/layout/serialize';
+import { F006 } from '../src/plan/f006';
 
 const lib = (...names: string[]): Library => ({
   active: names[0]!,
@@ -135,6 +136,14 @@ describe('import safety', () => {
     expect(await readLayoutFile(file('not json'))).toBeNull();
     const l = { ...defaultLayout('Mine'), sunAngle: 42 };
     expect(await readLayoutFile(file(JSON.stringify(l)))).toEqual(l);
+  });
+
+  it('a file imported on the F006 page is checked against F006', async () => {
+    const file = (t: string) => new File([t], 'f.json');
+    const l = defaultLayout('Mine', F006);
+    expect(await readLayoutFile(file(JSON.stringify(l)), F006)).toEqual(l);
+    // the floor's own rooms are not added to it
+    expect(Object.keys((await readLayoutFile(file(JSON.stringify(l)), F006))!.floors).sort()).toEqual(F006.rooms.map((r) => r.id).sort());
   });
 
   it('file names are safe', () => {

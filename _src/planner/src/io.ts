@@ -3,6 +3,7 @@
  */
 import { exportLayout, importLayout } from './layout/serialize';
 import type { Layout } from './layout/types';
+import type { Plan } from './plan/types';
 import type { Viewer } from './render/renderer';
 
 /** The screenshot is drawn at twice the view's pixel ratio, its longer side capped here. */
@@ -43,14 +44,14 @@ export function isPlannerFile(x: unknown): boolean {
   return o.version === 1 || o.version === 2 || (Array.isArray(o.pieces) && (isObj(o.wallColors) || isObj(o.floors)));
 }
 
-/** Reads a chosen file; null when it is not a planner layout. */
-export async function readLayoutFile(file: File): Promise<Layout | null> {
+/** Reads a chosen file, checked against `plan` (the floor by default); null when it is not a planner layout. */
+export async function readLayoutFile(file: File, plan?: Plan): Promise<Layout | null> {
   // a layout is a few hundred KB at most; refuse anything absurd before reading it
   if (file.size > 5_000_000) return null;
   try {
     const text = await file.text();
     if (!isPlannerFile(JSON.parse(text))) return null;
-    return importLayout(text);
+    return importLayout(text, plan);
   } catch {
     return null;
   }

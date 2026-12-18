@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FACE_IDS, FLOOR_TINT, defaultLayout } from '../src/layout/defaults';
+import { FACE_IDS, FLOOR_TINT, defaultLayout, faceIds } from '../src/layout/defaults';
 import { createStore } from '../src/layout/store';
 import { exportLayout, importLayout, loadLibrary, saveLibrary, validateLayout } from '../src/layout/serialize';
 import { MAX_LENGTH_MM } from '../src/units/length';
@@ -8,6 +8,7 @@ import fixtureV2 from './fixtures/layout-v2-own.json';
 import { pointInPolygon, wallFaces } from '../src/plan/derive';
 import { UNIT8 } from '../src/plan/unit8';
 import { FLOOR } from '../src/plan/floor';
+import { F006 } from '../src/plan/f006';
 import type { Layout, Piece } from '../src/layout/types';
 
 const piece = (o: Partial<Piece> = {}): Piece => ({
@@ -349,5 +350,58 @@ describe('a layout saved before the whole floor (Review Focus 1)', () => {
     expect(v.wallColors['f3-top-bed1:L']).toBe('#112233');
     expect(v.floors['f3-bed1']).toEqual({ finish: 'wood', tint: '#445566' });
     expect(v.floors['core-corridor']).toEqual({ finish: 'tile', tint: '#778899' });
+  });
+});
+
+describe('a layout for another plan (the F006 page)', () => {
+  const f006Faces = wallFaces(F006).map((f) => f.id).sort();
+
+  it('defaultLayout(name, F006) covers the F006 faces and rooms only', () => {
+    const l = defaultLayout('Plan A', F006);
+    expect(Object.keys(l.wallColors).sort()).toEqual(f006Faces);
+    expect(Object.keys(l.floors).sort()).toEqual(F006.rooms.map((r) => r.id).sort());
+    expect(l.floors.toilet1).toEqual({ finish: 'tile', tint: FLOOR_TINT.tile });
+    expect([...faceIds(F006)].sort()).toEqual(f006Faces);
+    // the floor's own default is unchanged
+    expect(defaultLayout()).toEqual(defaultLayout('Plan A', FLOOR));
+  });
+
+  it('validateLayout(x, F006) keeps F006 keys and drops ones it does not have', () => {
+    const v = validateLayout(
+      {
+        ...defaultLayout('P', F006),
+        wallColors: { [f006Faces[0]!]: '#123456', 'f3-top-bed1:L': '#112233' },
+        floors: { toilet1: { finish: 'marble', tint: '#abcdef' }, 'core-corridor': { finish: 'tile', tint: '#778899' } },
+      },
+      F006,
+    )!;
+    expect(v.wallColors[f006Faces[0]!]).toBe('#123456');
+    expect(v.wallColors['f3-top-bed1:L']).toBeUndefined();
+    expect(v.floors.toilet1).toEqual({ finish: 'marble', tint: '#abcdef' });
+    expect(v.floors['core-corridor']).toBeUndefined();
+    expect(importLayout(JSON.stringify(v), F006)).toEqual(v);
+  });
+
+  it('loads and saves under its own key and never touches planner.v1', () => {
+    const st = new MemStorage();
+    const mine = JSON.stringify({ active: 'Plan A', layouts: { 'Plan A': defaultLayout() } });
+    st.setItem('planner.v1', mine);
+    const { lib, warning } = loadLibrary(st, F006, 'planner.f006');
+    expect(warning).toBeNull();
+    expect(Object.keys(lib.layouts['Plan A']!.floors).sort()).toEqual(F006.rooms.map((r) => r.id).sort());
+    expect(saveLibrary(st, { ...lib, layouts: { 'Plan A': { ...lib.layouts['Plan A']!, sunAngle: 10 } } }, 'planner.f006')).toBeNull();
+    expect(st.getItem('planner.v1')).toBe(mine);
+    expect(st.getItem('planner.f006.bak')).toBeNull();
+    expect(loadLibrary(st, F006, 'planner.f006').lib.layouts['Plan A']!.sunAngle).toBe(10);
+    // the floor page still reads its own
+    expect(loadLibrary(st).lib.layouts['Plan A']!.sunAngle).toBe(135);
+  });
+
+  it('a broken F006 library is backed up under its own key', () => {
+    const st = new MemStorage();
+    st.setItem('planner.f006', '{nope');
+    expect(loadLibrary(st, F006, 'planner.f006').warning).not.toBeNull();
+    expect(st.getItem('planner.f006.bak')).toBe('{nope');
+    expect(st.getItem('planner.v1.bak')).toBeNull();
   });
 });

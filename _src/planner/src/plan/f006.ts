@@ -192,7 +192,7 @@ const rooms: Room[] = [
   room('bed2', 'Bedroom II', BED2, rect(BED2_L, 0, BED2_R, BED_B), 'wood'),
   room('kitchen', 'Kitchen', KITCHEN, rect(KIT_L, MASTER_T, KIT_R, KIT_B), 'tile'),
   room('toiletM', 'Master toilet', TOILET_M, rect(TM_L, TM_T, TM_R, MASTER_B), 'tile'),
-  room('toilet', 'Toilet', TOILET, rect(T_L, 0, T_R, TOILET_B), 'tile'),
+  room('toilet1', 'Toilet', TOILET, rect(T_L, 0, T_R, TOILET_B), 'tile'),
   room('utility', 'Utility', UTILITY, rect(KIT_L, UTIL_T, KIT_R, UTIL_B), 'cement'),
   room('balcony', 'Balcony', BALCONY, rect(BAL_L, LIV_T, BAL_R, LIV_B), 'wood'),
   // lobby off the living room in front of the master bedroom door and the master toilet
@@ -274,7 +274,7 @@ const openings: Opening[] = [
   // interior
   door('door-bed1', 'bed1-door-wall', BED_B - DOOR_BED / 2 - Z_TB, DOOR_BED, 'end', 'bed1'),
   door('door-bed2', 'bed2-bot', BED2_L + 457 - T_R, DOOR_BED, 'start', 'bed2'),
-  door('door-toilet', 'tb-toilet', T_L + 376 - X_BED1_T, DOOR_TOILET, 'start', 'toilet'),
+  door('door-toilet', 'tb-toilet', T_L + 376 - X_BED1_T, DOOR_TOILET, 'start', 'toilet1'),
   door('door-master', 'mbr-door-wall', MASTER_T + 467 - Z_LIV_B, DOOR_BED, 'start', 'master'),
   door('door-toiletM', 'mbr-tm', TM_T + 400 - Z_TM_T, DOOR_TOILET, 'start', 'toiletM'),
   // kit-util starts at the kitchen's left face
@@ -295,9 +295,9 @@ const obstacles: Obstacle[] = [
   ob('counter-back', 'counter', 'kitchen', rect(SINK_R, KIT_B - COUNTER_DEPTH, KIT_R - COUNTER_DEPTH, KIT_B), COUNTER_H),
   ob('sink-kitchen', 'sink', 'kitchen', rect(COUNTER_BACK_L, KIT_B - COUNTER_DEPTH, SINK_R, KIT_B), SINK_H),
   // Toilet: WC against the top wall at the left, shower top-right, basin on the right wall
-  ob('wc-toilet', 'wc', 'toilet', rect(4450 - WC_W / 2, 0, 4450 + WC_W / 2, WC_D), WC_H),
-  ob('shower-toilet', 'shower', 'toilet', rect(T_R - SHOWER, 0, T_R, SHOWER), SHOWER_H),
-  ob('basin-toilet', 'basin', 'toilet', rect(T_R - BASIN_D, T_BASIN_Z - BASIN_W / 2, T_R, T_BASIN_Z + BASIN_W / 2), BASIN_H),
+  ob('wc-toilet', 'wc', 'toilet1', rect(4450 - WC_W / 2, 0, 4450 + WC_W / 2, WC_D), WC_H),
+  ob('shower-toilet', 'shower', 'toilet1', rect(T_R - SHOWER, 0, T_R, SHOWER), SHOWER_H),
+  ob('basin-toilet', 'basin', 'toilet1', rect(T_R - BASIN_D, T_BASIN_Z - BASIN_W / 2, T_R, T_BASIN_Z + BASIN_W / 2), BASIN_H),
   // Master toilet: basin on the right wall, WC against the bottom wall, shower bottom-right (drawn 905 x 1000)
   ob('basin-toiletM', 'basin', 'toiletM', rect(TM_R - BASIN_D, TM_BASIN_Z - BASIN_W / 2, TM_R, TM_BASIN_Z + BASIN_W / 2), BASIN_H),
   ob('wc-toiletM', 'wc', 'toiletM', rect(4849 - WC_W / 2, MASTER_B - WC_D, 4849 + WC_W / 2, MASTER_B), WC_H),
@@ -314,5 +314,5 @@ const slabs: Slab[] = [
 const base: Plan = { rooms, walls, openings, obstacles, slabs, context: [], ceiling: CEILING, flats: [], core: [] };
 export const F006: Plan = {
   ...base,
-  flats: [{ id: FLAT, number: 6, poly: flatOutline(base), entry: 'door-main' }],
+  flats: [{ id: FLAT, number: 6, poly: flatOutline(base), entry: 'door-main', label: 'F006' }],
 };

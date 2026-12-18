@@ -50,6 +50,8 @@ export interface PanelContext {
    * home, reporting in the Routes section (whose body it is given).
    */
   movingDay?: (routesBody: HTMLElement, pieceId: string) => void;
+  /** Said in the Drive section when there is no Moving day (a plan without a lift, the F006 page). */
+  movingDayNote?: string;
 }
 
 export interface DriveControl {
@@ -387,6 +389,7 @@ export function mountDrive(dc: DriveControl, ctx: PanelContext, movingDay?: (id:
     measure.clear();
     movingDay!(id);
   });
+  const movingNote = !movingDay && ctx.movingDayNote ? el('p', { class: 'hint' }, [ctx.movingDayNote]) : null;
   const resetBtn = el('button', { type: 'button', class: 'btn' }, ['Reset']);
   resetBtn.addEventListener('click', () => dc.get()?.resetRun());
   const narrowOut = el('output', { class: 'mono hint', 'aria-live': 'polite' });
@@ -397,6 +400,7 @@ export function mountDrive(dc: DriveControl, ctx: PanelContext, movingDay?: (id:
       el('div', { class: 'field' }, [el('label', { for: selId }, ['Body']), select]),
       customRow,
       el('div', { class: 'actions' }, [driveBtn, carryBtn, ...(movingBtn ? [movingBtn] : []), resetBtn]),
+      ...(movingNote ? [movingNote] : []),
       narrowOut,
       loadMsg,
     ],

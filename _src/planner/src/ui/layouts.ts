@@ -12,6 +12,7 @@ import type { Library } from '../layout/serialize';
 import { saveLibrary } from '../layout/serialize';
 import type { Store } from '../layout/store';
 import type { Layout } from '../layout/types';
+import type { Plan } from '../plan/types';
 import type { Viewer } from '../render/renderer';
 import { el, section, uid } from './dom';
 
@@ -148,16 +149,22 @@ export interface LayoutsContext {
   library: Library;
   /** Where banners go (the stage, over the view). */
   bannerHost: HTMLElement;
+  /** The plan new and imported layouts are made for (default: the whole floor). */
+  plan?: Plan;
+  /** The localStorage key the library is saved under (default: the floor page's). */
+  storageKey?: string;
+  /** A line at the foot of the section (the floor page links to the F006 page here). */
+  footer?: HTMLElement;
 }
 
 export function mountLayouts(ctx: LayoutsContext): HTMLDetailsElement {
-  const { viewer, store, storage, bannerHost } = ctx;
+  const { viewer, store, storage, bannerHost, plan, storageKey } = ctx;
   let lib: Library = ctx.library;
   const io = () => import('../io');
 
   // ---- saving
   const reportSave = saveErrorReporter(bannerHost);
-  const save = () => reportSave(saveLibrary(storage, lib));
+  const save = () => reportSave(saveLibrary(storage, lib, storageKey));
   const autosave = debounce(save, SAVE_DELAY);
   store.subscribe((l) => {
     lib = { ...lib, layouts: { ...lib.layouts, [lib.active]: { ...l, name: lib.active } } };
@@ -215,7 +222,7 @@ export function mountLayouts(ctx: LayoutsContext): HTMLDetailsElement {
   const newBtn = btn('New', 'Start a new, empty layout', () => {
     const names = Object.keys(lib.layouts);
     const n = nextPlanName(names);
-    const blank: Layout = { ...defaultLayout(n), units: store.get().units };
+    const blank: Layout = { ...defaultLayout(n, plan), units: store.get().units };
     commit(addLayout(lib, blank, n), true);
     say(`Created ${lib.active}`);
   });
@@ -242,7 +249,7 @@ export function mountLayouts(ctx: LayoutsContext): HTMLDetailsElement {
     const f = file.files?.[0];
     file.value = '';
     if (!f) return;
-    const l = await (await io()).readLayoutFile(f);
+    const l = await (await io()).readLayoutFile(f, plan);
     if (!l) {
       say(NOT_A_LAYOUT);
       return;
@@ -277,5 +284,6 @@ export function mountLayouts(ctx: LayoutsContext): HTMLDetailsElement {
     el('div', { class: 'actions' }, [newBtn, dupBtn, delBtn]),
     el('div', { class: 'actions' }, [exportBtn, importBtn, shotBtn, file]),
     status,
+    ...(ctx.footer ? [ctx.footer] : []),
   ]);
 }

@@ -66,6 +66,8 @@ export interface FlatInfo {
   poly: Vec2[];
   /** Main-door opening id. */
   entry: string;
+  /** What a page showing this flat alone calls it ("F006"); otherwise it is "Flat <number>". */
+  label?: string;
 }
 
 export interface CoreObject {
