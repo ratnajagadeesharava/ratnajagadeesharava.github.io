@@ -1,6 +1,6 @@
 # Whole-floor planner — design
 
-Status: approved · 2026-12-18 · follows DESIGN-play.md (implemented) and the "complete floor is public" change (5e4c11f)
+Status: approved · implemented · 2026-12-18 · follows DESIGN-play.md (implemented) and the "complete floor is public" change (5e4c11f)
 
 ## Intent
 
