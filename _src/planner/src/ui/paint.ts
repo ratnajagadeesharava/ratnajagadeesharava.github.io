@@ -360,7 +360,7 @@ export function mountFloors(root: HTMLElement, ctx: { store: Store; plan: Plan }
   const rowOf = new Map(rows.map((x) => [x.r.id, x.row]));
   for (const g of groupRoomsByFlat(plan)) {
     root.append(
-      el('details', { class: 'room-group', open: g.title.endsWith('(yours)') }, [
+      el('details', { class: 'room-group', open: g.open }, [
         el('summary', {}, [g.title]),
         el('div', { class: 'floor-group' }, g.rooms.flatMap((r) => rowOf.get(r.id) ?? [])),
       ]),

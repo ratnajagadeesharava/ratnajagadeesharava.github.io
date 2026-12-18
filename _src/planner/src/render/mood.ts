@@ -3,9 +3,10 @@
  *
  * Day: the shadowed sun and hemisphere fill, a sky gradient dome, AgX tone mapping.
  * Evening: a low, warm dusk light in the sun's direction; one warm (CEILING_LIGHT_K) point light
- * per indoor room (not the balcony) near the ceiling, plus one at the top of each `glow` piece, at most MAX_POINT_LIGHTS
- * in all (rooms first, none casting shadows); emissive discs on the ceiling; lamps glow; lower
- * exposure and a dusk dome.
+ * near the ceiling of each room near the point of interest (`litRoomsNear`: the flat you are in
+ * first, never a balcony), plus one at the top of each `glow` piece in the slots left, at most
+ * MAX_POINT_LIGHTS in all (none casting shadows); emissive discs on the ceiling; lamps glow; lower
+ * exposure and a dusk dome. `followPoi` rebuilds the room lights only when that set changes.
  *
  * The mood is kept in localStorage (`planner.mood`), apart from layouts, and is not part of undo.
  */
@@ -68,6 +69,8 @@ export interface MoodContext {
   plan: Plan;
   layout: Layout;
   requestRender(): void;
+  /** The point of interest (plan mm): the walker, the car while driving, else the view's target. */
+  poi: Vec2;
   /** Exposure follows the mood when given. */
   renderer?: { toneMappingExposure: number };
 }
@@ -77,16 +80,25 @@ interface EveningParts {
   discs: Mesh | null;
   /** Lamp pieces that got a light, in order. */
   lamps: string[];
+  /** The lit rooms' ids, sorted and joined (the set `followPoi` compares). */
+  rooms: string;
 }
 
 const evenings = new WeakMap<Scene, EveningParts>();
 
-/** Centre of a room's floor (area centroid; the bounding-box centre if that falls outside). */
+const centres = new WeakMap<Vec2[], Vec2>();
+
+/** Centre of a room's floor (area centroid; the bounding-box centre for a degenerate polygon). Cached per polygon. */
 function roomCentre(r: Room): Vec2 {
+  let c = centres.get(r.poly);
+  if (!c) centres.set(r.poly, (c = polyCentre(r.poly)));
+  return c;
+}
+
+function polyCentre(p: Vec2[]): Vec2 {
   let a = 0;
   let cx = 0;
   let cz = 0;
-  const p = r.poly;
   for (let i = 0; i < p.length; i++) {
     const u = p[i]!;
     const v = p[(i + 1) % p.length]!;
@@ -101,44 +113,64 @@ function roomCentre(r: Room): Vec2 {
   return { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 };
 }
 
-/** Rooms with a ceiling light: every room but the balcony, which is open to the sky. */
-function litRooms(plan: Plan): Room[] {
-  return plan.rooms.filter((r) => r.id !== 'balcony');
-}
+/**
+ * A balcony (open to the sky: no ceiling light). By id or name, so prefixed ids such as
+ * 'f3-balcony' and 'balconyTop' count as well as UNIT8's 'balcony'. The one test used everywhere.
+ */
+export const isBalcony = (r: Pick<Room, 'id' | 'name'>): boolean => /balcon/i.test(r.id) || /balcon/i.test(r.name);
 
-const isBalcony = (r: Room): boolean => /balcon/i.test(r.id) || /balcon/i.test(r.name);
+const dist = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.z - b.z);
+
+/**
+ * The flat at point `p` (plan mm): the one whose outline contains it, else the flat of the room
+ * whose centre is nearest (from the corridor, the flat you are next to). Null when no room has a flat.
+ */
+export function flatNear(plan: Plan, p: Vec2): string | null {
+  const inside = plan.flats.find((f) => pointInPolygon(p, f.poly));
+  if (inside) return inside.id;
+  let flat: string | null = null;
+  let best = Infinity;
+  for (const r of plan.rooms) {
+    if (r.flat === null) continue;
+    const d = dist(roomCentre(r), p);
+    if (d < best) {
+      best = d;
+      flat = r.flat;
+    }
+  }
+  return flat;
+}
 
 /**
  * The rooms to light around point `p`: first those of the flat containing p (or the nearest
- * flat), nearest first, then the other rooms nearest first by centre distance; balconies never;
- * at most `max`.
+ * flat), nearest to p first, then the other rooms nearest to that flat's centre (so the set
+ * stays the same while you move about one flat); balconies never; at most `max`.
  */
 export function litRoomsNear(plan: Plan, p: Vec2, max: number): Room[] {
-  const d = (r: Room): number => {
-    const c = roomCentre(r);
-    return Math.hypot(c.x - p.x, c.z - p.z);
-  };
-  const cands = plan.rooms.filter((r) => !isBalcony(r)).map((r) => ({ r, d: d(r) }));
-  let flat = plan.flats.find((f) => pointInPolygon(p, f.poly))?.id ?? null;
-  if (flat === null) {
-    let best = Infinity;
-    for (const c of cands) {
-      if (c.r.flat !== null && c.d < best) {
-        best = c.d;
-        flat = c.r.flat;
-      }
-    }
-  }
-  const mine = (r: Room) => flat !== null && r.flat === flat;
+  const flat = flatNear(plan, p);
+  const info = flat === null ? undefined : plan.flats.find((f) => f.id === flat);
+  const anchor = info?.poly.length ? polyCentre(info.poly) : p;
+  const cands = plan.rooms
+    .filter((r) => !isBalcony(r))
+    .map((r) => {
+      const mine = flat !== null && r.flat === flat;
+      return { r, mine, d: dist(roomCentre(r), mine ? p : anchor) };
+    });
   return cands
-    .sort((a, b) => Number(mine(b.r)) - Number(mine(a.r)) || a.d - b.d)
+    .sort((a, b) => Number(b.mine) - Number(a.mine) || a.d - b.d)
     .slice(0, Math.max(0, max))
     .map((c) => c.r);
 }
 
-/** The lamps that get a light: the slots left after the rooms, in layout order. */
-function lampPieces(plan: Plan, layout: Layout): Piece[] {
-  const slots = Math.max(0, MAX_POINT_LIGHTS - Math.min(litRooms(plan).length, MAX_POINT_LIGHTS));
+const roomsKey = (rooms: Room[]): string =>
+  rooms
+    .map((r) => r.id)
+    .sort()
+    .join('|');
+
+/** The lamps that get a light: the slots left after `rooms` room lights, in layout order. */
+function lampPieces(rooms: number, layout: Layout): Piece[] {
+  const slots = Math.max(0, MAX_POINT_LIGHTS - Math.min(rooms, MAX_POINT_LIGHTS));
   return layout.pieces.filter((p) => p.glow).slice(0, slots);
 }
 
@@ -163,11 +195,8 @@ function buildEvening(ctx: MoodContext): void {
   const { scene, plan, layout } = ctx;
   const group = new Group();
   group.name = 'evening-lights';
-  // the largest rooms first, so a cap would drop the smallest
-  const rooms = litRooms(plan)
-    .map((r) => ({ r, c: roomCentre(r), area: Math.abs(areaOf(r.poly)) }))
-    .sort((a, b) => b.area - a.area)
-    .slice(0, MAX_POINT_LIGHTS);
+  const near = litRoomsNear(plan, ctx.poi, MAX_POINT_LIGHTS);
+  const rooms = near.map((r) => ({ r, c: roomCentre(r) }));
   const y = (plan.ceiling - LIGHT_DROP) * M;
   for (const { r, c } of rooms) {
     const l = new PointLight(WARM, ROOM_LIGHT, LIGHT_RANGE, 2);
@@ -177,7 +206,7 @@ function buildEvening(ctx: MoodContext): void {
     l.position.set(c.x * M, y, c.z * M);
     group.add(l);
   }
-  const lamps = lampPieces(plan, layout);
+  const lamps = lampPieces(rooms.length, layout);
   for (const p of lamps) {
     const l = new PointLight(WARM, LAMP_LIGHT, LIGHT_RANGE, 2);
     l.name = `lamp-light:${p.id}`;
@@ -206,17 +235,7 @@ function buildEvening(ctx: MoodContext): void {
       ceiling.add(discs);
     }
   }
-  evenings.set(scene, { group, discs, lamps: lamps.map((p) => p.id) });
-}
-
-function areaOf(poly: Vec2[]): number {
-  let a = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const u = poly[i]!;
-    const v = poly[(i + 1) % poly.length]!;
-    a += u.x * v.z - v.x * u.z;
-  }
-  return a / 2;
+  evenings.set(scene, { group, discs, lamps: lamps.map((p) => p.id), rooms: roomsKey(near) });
 }
 
 export function applyMood(m: Mood, ctx: MoodContext): void {
@@ -238,7 +257,7 @@ export function applyMood(m: Mood, ctx: MoodContext): void {
 export function syncMoodPieces(m: Mood, ctx: MoodContext): void {
   if (m !== 'evening') return;
   const e = evenings.get(ctx.scene);
-  const want = lampPieces(ctx.plan, ctx.layout);
+  const want = lampPieces(litRoomsNear(ctx.plan, ctx.poi, MAX_POINT_LIGHTS).length, ctx.layout);
   if (!e || want.length !== e.lamps.length || want.some((p, i) => p.id !== e.lamps[i])) {
     applyMood(m, ctx);
     return;
@@ -252,4 +271,20 @@ export function syncMoodPieces(m: Mood, ctx: MoodContext): void {
     moved ||= !before.equals(l.position);
   }
   if (moved) ctx.requestRender();
+}
+
+/**
+ * Moves the evening lights to the point of interest `ctx.poi`: rebuilds them only when the
+ * set of rooms `litRoomsNear` gives has changed (a new flat), so moving about one flat costs
+ * nothing but the check. By day it does nothing. True when it rebuilt.
+ */
+export function followPoi(m: Mood, ctx: MoodContext): boolean {
+  if (m !== 'evening') return false;
+  const e = evenings.get(ctx.scene);
+  if (!e) return false;
+  if (e.rooms === roomsKey(litRoomsNear(ctx.plan, ctx.poi, MAX_POINT_LIGHTS))) return false;
+  removeEvening(ctx.scene);
+  buildEvening(ctx);
+  ctx.requestRender();
+  return true;
 }

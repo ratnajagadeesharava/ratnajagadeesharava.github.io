@@ -3,7 +3,9 @@ import { PointLight, Scene } from 'three/webgpu';
 import { UNIT8 } from '../src/plan/unit8';
 import { defaultLayout } from '../src/layout/defaults';
 import type { Layout, Piece } from '../src/layout/types';
-import { applyMood, litRoomsNear, loadMood, saveMood } from '../src/render/mood';
+import { applyMood, flatNear, followPoi, isBalcony, litRoomsNear, loadMood, saveMood } from '../src/render/mood';
+import { FLOOR } from '../src/plan/floor/index';
+import { F006 } from '../src/plan/f006';
 import { createLights, fitSunShadow } from '../src/render/lights';
 import type { Plan, Room } from '../src/plan/types';
 import { DirectionalLight } from 'three/webgpu';
@@ -36,7 +38,7 @@ const pointLights = (scene: Scene) => {
   return out;
 };
 
-const ctx = (layout: Layout, plan = UNIT8) => ({ scene: new Scene(), plan, layout, requestRender() {} });
+const ctx = (layout: Layout, plan: Plan = UNIT8, poi = { x: 3000, z: 3000 }) => ({ scene: new Scene(), plan, layout, poi, requestRender() {} });
 
 describe('mood storage', () => {
   it('defaults to day', () => {
@@ -167,5 +169,89 @@ describe('fitSunShadow', () => {
     expect(sun.shadow.camera.left).toBeCloseTo(-half);
     expect(sun.target.position.x).toBeCloseTo(22);
     expect(sun.target.position.z).toBeCloseTo(31.5);
+  });
+});
+
+/** A point well inside a room (its bounding-box centre, which is inside for these rooms). */
+const inRoom = (plan: Plan, id: string) => {
+  const r = plan.rooms.find((x) => x.id === id)!;
+  const xs = r.poly.map((p) => p.x);
+  const zs = r.poly.map((p) => p.z);
+  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 };
+};
+
+describe('isBalcony', () => {
+  it('counts plain and prefixed balcony ids, and nothing else', () => {
+    const r = (id: string, name = 'x'): Room => ({ id, name, label: null, floor: 'tile', flat: null, poly: [] });
+    for (const id of ['balcony', 'f3-balcony', 'balconyTop', 'f4-balconyTop']) expect(isBalcony(r(id))).toBe(true);
+    for (const id of ['living', 'f3-bed1', 'core-corridor']) expect(isBalcony(r(id))).toBe(false);
+    // every FLOOR room named Balcony is one
+    for (const x of FLOOR.rooms) expect(isBalcony(x)).toBe(x.name === 'Balcony');
+  });
+});
+
+describe('lights near you on FLOOR (Review Focus 5)', () => {
+  it("in flat 3's bedroom: flat 3's indoor rooms first, at most MAX_POINT_LIGHTS, the owner's only after", () => {
+    const p = inRoom(FLOOR, 'f3-master');
+    expect(flatNear(FLOOR, p)).toBe('f3');
+    const lit = litRoomsNear(FLOOR, p, MAX_POINT_LIGHTS);
+    const f3 = FLOOR.rooms.filter((r) => r.flat === 'f3' && !isBalcony(r)).map((r) => r.id);
+    expect(lit.length).toBeLessThanOrEqual(MAX_POINT_LIGHTS);
+    expect(new Set(lit.slice(0, f3.length).map((r) => r.id))).toEqual(new Set(f3));
+    expect(lit.some(isBalcony)).toBe(false);
+    // the owner's rooms only fill slots left over after flat 3's
+    const firstOwn = lit.findIndex((r) => r.flat === 'own');
+    if (firstOwn >= 0) expect(firstOwn).toBeGreaterThanOrEqual(f3.length);
+  });
+
+  it('applyMood lights the rooms near the point of interest', () => {
+    const c = ctx(defaultLayout(), FLOOR, inRoom(FLOOR, 'f3-master'));
+    applyMood('evening', c);
+    const rooms = pointLights(c.scene).filter((l) => l.userData.room).map((l) => l.userData.room as string);
+    expect(rooms.length).toBeLessThanOrEqual(MAX_POINT_LIGHTS);
+    expect(rooms).toContain('f3-master');
+    expect(rooms).not.toContain('living');
+    expect(pointLights(c.scene).length).toBeLessThanOrEqual(MAX_POINT_LIGHTS);
+  });
+
+  it('moving within one flat does not re-apply; walking into another flat does', () => {
+    const c = ctx(defaultLayout(), FLOOR, inRoom(FLOOR, 'f3-master'));
+    applyMood('evening', c);
+    const group = c.scene.getObjectByName('evening-lights');
+    for (const id of ['f3-kitchen', 'f3-living', 'f3-bed2']) {
+      expect(followPoi('evening', { ...c, poi: inRoom(FLOOR, id) })).toBe(false);
+      expect(c.scene.getObjectByName('evening-lights')).toBe(group);
+    }
+    expect(followPoi('evening', { ...c, poi: inRoom(FLOOR, 'f1-living') })).toBe(true);
+    const after = c.scene.getObjectByName('evening-lights');
+    expect(after).not.toBe(group);
+    const rooms = pointLights(c.scene).filter((l) => l.userData.room).map((l) => l.userData.room as string);
+    expect(rooms).toContain('f1-living');
+    expect(rooms).not.toContain('f3-master');
+    // one evening group only
+    let n = 0;
+    c.scene.traverse((o) => void (o.name === 'evening-lights' && n++));
+    expect(n).toBe(1);
+  });
+
+  it('by day following does nothing', () => {
+    const c = ctx(defaultLayout(), FLOOR, inRoom(FLOOR, 'f3-master'));
+    applyMood('day', c);
+    expect(followPoi('day', { ...c, poi: inRoom(FLOOR, 'f1-living') })).toBe(false);
+    expect(pointLights(c.scene)).toHaveLength(0);
+  });
+
+  it('UNIT8 alone lights the same rooms as before, wherever the point is', () => {
+    const today = new Set(UNIT8.rooms.filter((r) => r.id !== 'balcony').slice(0, MAX_POINT_LIGHTS).map((r) => r.id));
+    for (const poi of [{ x: 3000, z: 3000 }, inRoom(UNIT8, 'kitchen'), { x: -50000, z: 90000 }]) {
+      const c = ctx(defaultLayout(), UNIT8, poi);
+      applyMood('evening', c);
+      expect(new Set(pointLights(c.scene).filter((l) => l.userData.room).map((l) => l.userData.room))).toEqual(today);
+    }
+  });
+
+  it('a one-flat plan (F006) is always its flat', () => {
+    expect(flatNear(F006, { x: -99999, z: -99999 })).toBe('f006');
+    expect(flatNear(F006, inRoom(F006, 'kitchen'))).toBe('f006');
   });
 });

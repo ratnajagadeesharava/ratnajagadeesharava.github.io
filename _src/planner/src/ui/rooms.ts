@@ -13,16 +13,20 @@ const CORE_TITLE = 'Corridor and core';
 
 /**
  * Rooms by flat: the owner's flat first ("Flat 8 (yours)"), then the others by number, then the
- * shared corridor and core. Empty groups are left out.
+ * shared corridor and core. A flat's title is its label ("F006") or "Flat <number>". `open`: the
+ * group shown open, the owner's flat (id 'own'), or the only flat of a one-flat plan. Empty
+ * groups are left out.
  */
-export function groupRoomsByFlat(plan: Plan): { title: string; rooms: Room[] }[] {
+export function groupRoomsByFlat(plan: Plan): { title: string; rooms: Room[]; open: boolean }[] {
   const flats = [...plan.flats].sort((a, b) => (a.id === 'own' ? -1 : b.id === 'own' ? 1 : a.number - b.number));
   const known = new Set(flats.map((f) => f.id));
+  const single = flats.length === 1;
   const out = flats.map((f) => ({
-    title: f.id === 'own' ? `Flat ${f.number} (yours)` : `Flat ${f.number}`,
+    title: `${f.label ?? `Flat ${f.number}`}${f.id === 'own' ? ' (yours)' : ''}`,
     rooms: plan.rooms.filter((r) => r.flat === f.id),
+    open: f.id === 'own' || single,
   }));
-  out.push({ title: CORE_TITLE, rooms: plan.rooms.filter((r) => r.flat === null || !known.has(r.flat)) });
+  out.push({ title: CORE_TITLE, rooms: plan.rooms.filter((r) => r.flat === null || !known.has(r.flat)), open: false });
   return out.filter((g) => g.rooms.length > 0);
 }
 
@@ -125,7 +129,7 @@ export function buildRoomGroups(
       const s = byId.get(r.id);
       return s ? [roomItem(s, units, onPick)] : [];
     });
-    const open = wasOpen?.get(g.title) ?? g.title.endsWith('(yours)');
+    const open = wasOpen?.get(g.title) ?? g.open;
     return el('details', { class: 'room-group', open }, [
       el('summary', {}, [g.title]),
       el('ul', { class: 'rooms' }, items),

@@ -2,10 +2,10 @@ import './styles.css';
 import { Vector3 } from 'three/webgpu';
 import { LIBRARY_KEY, loadLibrary } from './layout/serialize';
 import { createStore } from './layout/store';
-import type { Plan } from './plan/types';
+import type { Plan, Vec2 } from './plan/types';
 import { LOBBY_LIFT, liftOf } from './plan/floor/core';
 import { createViewer } from './render/renderer';
-import { setSun } from './render/lights';
+import { fitSunShadow, setSun } from './render/lights';
 import { buildShell } from './render/shell';
 import { createFurniture } from './render/furniture';
 import { createOverlays } from './render/overlays';
@@ -16,7 +16,7 @@ import { DRIVE_LOAD_FAILED, mountPanel, retryingLoad, SHEET_FOLD, type DriveCont
 import { mountLayouts, showBanner } from './ui/layouts';
 import { buildFitWorld } from './fit/fit';
 import type { Piece } from './layout/types';
-import { applyMood, loadMood, saveMood, syncMoodPieces, type Mood } from './render/mood';
+import { applyMood, flatNear, followPoi, loadMood, saveMood, syncMoodPieces, type Mood } from './render/mood';
 import { attachWalkDoorPick, createDoorLeaves } from './render/doors';
 import { createDoorState, leafSolid, nearestDoor, roomName } from './play/doorState';
 import { createFrontState } from './play/frontState';
@@ -27,12 +27,16 @@ import type { Routes } from './play/routes';
 import { mountWhereLabel } from './ui/whereAmI';
 import { mountNavDock } from './ui/navDock';
 import { mountStartIn } from './ui/startIn';
-import { resolveStartFlat, START_FLAT_KEY } from './views/startFlat';
+import { flatBounds, resolveStartFlat, START_FLAT_KEY } from './views/startFlat';
+import { setAddPieceStartFlat } from './ui/addPiece';
 
 /** Typing in a form field must not switch looks or doors. */
 function isEditable(t: EventTarget | null): boolean {
   return t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 }
+
+/** Margin (m) around the flat the sun's shadow camera is fitted to. */
+const SUN_PAD = 1;
 
 const NO_3D = "Your browser can't show 3D (needs WebGPU or WebGL2).";
 
@@ -103,9 +107,13 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
   } catch {
     /* storage refused: the choice lasts this visit */
   }
+  const startIn = (flatId: string) => {
+    setAddPieceStartFlat(flatId);
+    viewer.startIn(flatId);
+  };
   const startFlat = plan.flats.find((f) => f.number === startNo);
-  if (startFlat) viewer.startIn(startFlat.id);
-  mountStartIn(stage, { flats: plan.flats, value: startNo, storage, onPick: (id) => viewer.startIn(id) });
+  if (startFlat) startIn(startFlat.id);
+  mountStartIn(stage, { flats: plan.flats, value: startNo, storage, onPick: startIn });
 
   const shell = buildShell(plan, store.get(), viewer.requestRender);
   viewer.scene.add(shell.root);
@@ -115,10 +123,26 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
   const world = buildFitWorld(plan);
   const furniture = createFurniture(viewer);
 
+  // the drive, once its chunk has loaded (Drive click or C)
+  let drive: Drive | null = null;
+  /** The point of interest (plan mm): the walker in Walk, the car while driving, else the Top / Orbit target. */
+  const poi = (): Vec2 => {
+    if (viewer.view() === 'walk') {
+      const c = viewer.camera().position;
+      return { x: c.x * 1000, z: c.z * 1000 };
+    }
+    if (drive?.enabled()) {
+      const p = drive.pose();
+      return { x: p.x, z: p.z };
+    }
+    const t = (viewer.controls() as unknown as { target?: Vector3 }).target;
+    return t ? { x: t.x * 1000, z: t.z * 1000 } : { x: 0, z: 0 };
+  };
+
   // ---- looks: Day / Evening (kept apart from layouts, not part of undo)
   let mood: Mood = loadMood(storage);
   const moodSubs = new Set<(m: Mood) => void>();
-  const moodCtx = () => ({ scene: viewer.scene, plan, layout: store.get(), requestRender: viewer.requestRender, renderer: viewer.renderer });
+  const moodCtx = () => ({ scene: viewer.scene, plan, layout: store.get(), poi: poi(), requestRender: viewer.requestRender, renderer: viewer.renderer });
   const moodControl: MoodControl = {
     get: () => mood,
     set(m) {
@@ -131,6 +155,26 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
     onChange: (fn) => void moodSubs.add(fn),
   };
   applyMood(mood, moodCtx());
+
+  /**
+   * Lights and sun follow the point of interest: the evening lights move when the rooms near it
+   * change (followPoi compares the set), the sun's shadow camera is refitted when its flat changes.
+   * Called after drawn frames only, so an idle view does no work.
+   */
+  let sunFlat: string | null | undefined;
+  const followYou = () => {
+    const ctx = moodCtx();
+    const flat = flatNear(plan, ctx.poi);
+    if (flat !== sunFlat) {
+      sunFlat = flat;
+      if (flat !== null) {
+        const b = flatBounds(plan, flat);
+        fitSunShadow({ minX: b.minX - SUN_PAD, maxX: b.maxX + SUN_PAD, minZ: b.minZ - SUN_PAD, maxZ: b.maxZ + SUN_PAD });
+      }
+    }
+    followPoi(mood, ctx);
+  };
+  followYou();
 
   // ---- doors and fronts: session state, animated under a viewer hold
   const doors = createDoorState(plan, viewer);
@@ -212,7 +256,6 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
   driveSay.className = 'sr-only';
   driveSay.setAttribute('aria-live', 'polite');
   stage.append(driveHud, driveSay);
-  let drive: Drive | null = null;
   // where-am-I, top centre: the walker's room in Walk, the car's while driving
   const where = mountWhereLabel(stage, plan);
   // after every drawn frame: the walker or the car moved, or the view changed
@@ -221,6 +264,7 @@ export async function main(plan: Plan, options: AppOptions = {}): Promise<void> 
       const c = viewer.camera().position;
       where.show({ x: c.x * 1000, z: c.z * 1000 });
     } else where.show(drive?.enabled() ? drive.pose() : null);
+    followYou();
   });
   const driveLoaded = new Set<(d: Drive) => void>();
   const driveControl: DriveControl = {

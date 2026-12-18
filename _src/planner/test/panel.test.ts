@@ -12,7 +12,9 @@ import type { Plan, Room } from '../src/plan/types';
 import { facesInRoom, pushRecent, RECENT_MAX, shellChanges } from '../src/ui/paint';
 import { measureCorners, snapToCorner, SNAP_MM } from '../src/interact/measure';
 import { parseField } from '../src/ui/fields';
-import { roomCentre } from '../src/ui/addPiece';
+import { defaultRoom, roomCentre } from '../src/ui/addPiece';
+import { F006 } from '../src/plan/f006';
+import { FLOOR } from '../src/plan/floor/index';
 import { defaultArm } from '../src/ui/pieceForm';
 import { pointInPolygon } from '../src/plan/derive';
 import { formatLength } from '../src/units/length';
@@ -321,5 +323,46 @@ describe('room groups in the rooms list', () => {
     const groups = list.all().filter((e) => e.tagName === 'DETAILS');
     expect(groups.length).toBe(1);
     expect(groups[0]!.getAttribute('open')).not.toBeNull();
+  });
+});
+
+describe('group titles and the open group', () => {
+  it("a flat's label is its title; the owner's group is open by its id", () => {
+    const p = flatsPlan();
+    const labelled = { ...p, flats: p.flats.map((f) => (f.id === 'f3' ? { ...f, label: 'F003' } : f)) };
+    const g = groupRoomsByFlat(labelled);
+    expect(g.map((x) => x.title)).toEqual(['Flat 8 (yours)', 'Flat 1', 'F003', 'Corridor and core']);
+    expect(g.map((x) => x.open)).toEqual([true, false, false, false]);
+  });
+
+  it('F006 alone: one open group titled F006', () => {
+    const g = groupRoomsByFlat(F006);
+    expect(g.map((x) => [x.title, x.open])).toEqual([['F006', true]]);
+  });
+
+  it('the F006 page opens its single group in the rooms list', () => {
+    installFakeDom();
+    try {
+      const list = buildRoomGroups(F006, roomStats(F006, defaultLayout()), 'metric', () => {}) as unknown as FakeElement;
+      const groups = list.all().filter((e) => e.tagName === 'DETAILS');
+      expect(groups.map((d) => d.getAttribute('open') !== null)).toEqual([true]);
+    } finally {
+      uninstallFakeDom();
+    }
+  });
+});
+
+describe('add piece: the default room', () => {
+  it('the room at the focus wins', () => {
+    expect(defaultRoom(FLOOR, 'f3-kitchen', 'f1').id).toBe('f3-kitchen');
+  });
+  it("outside any room: the start-in flat's living room", () => {
+    expect(defaultRoom(FLOOR, null, 'f3').id).toBe('f3-living');
+    expect(defaultRoom(FLOOR, null, 'own').id).toBe('living');
+    expect(defaultRoom(F006, null, 'f006').id).toBe('living');
+  });
+  it("no start flat (or an unknown one, or a stale room id): the plan's first room", () => {
+    expect(defaultRoom(FLOOR, null, null).id).toBe(FLOOR.rooms[0]!.id);
+    expect(defaultRoom(FLOOR, 'nope', 'nope').id).toBe(FLOOR.rooms[0]!.id);
   });
 });
