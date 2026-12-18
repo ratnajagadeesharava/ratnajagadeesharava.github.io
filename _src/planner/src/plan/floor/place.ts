@@ -1,23 +1,25 @@
 /**
  * Placing a flat's plan elsewhere on the floor.
  *
- * `placeFlat` copies a plan fragment (any Plan, e.g. UNIT8 or a traced smaller flat), optionally
- * rearranged as the brochure draws the flat's twins, then prefixes every id with the new flat's
- * id and moves every point. Ids inside the source (`living`, `left-living`, `door-main`, …) stay
- * recognisable after the prefix, so a flat's own drawing differences can be patched by id.
+ * `placeFlat` copies a plan fragment, optionally rearranged as the brochure draws the flat's
+ * twins, then prefixes every id with the new flat's id and moves every point. Ids inside the
+ * source (`living`, `left-living`, `door-main`, …) stay recognisable after the prefix, so a
+ * flat's own drawing differences can be patched by id. Without options any Plan can be placed.
  *
- * Options, applied in the source's frame before the move:
- * - `swapLiving`: the living row's entry and balcony change sides (the flats across the
- *   corridor). The entry wall (the wall of the source's main door) moves onto the outer wall
- *   line on the balcony side, and the balcony wall (the wall of the French door in that row)
- *   moves to the mirrored place on the entry side, with the balcony mirrored outside it. Their
- *   openings keep their offsets and swings. This is `typeA(…, 'right')` in src/context/floor.ts.
- * - `topBalcony`: a balcony over Bedroom-II (room `bed2`) beyond its top outer wall, the full
- *   width of the room, with a French door centred on that wall.
+ * The options assume a UNIT8-shaped fragment (UNIT8 itself, or one traced the same way):
+ * - `swapLiving` (the flats across the corridor): needs the main door on a vertical wall
+ *   (entry wall, on the left) and a French door on a vertical wall in the same row (balcony
+ *   wall), with exterior walls on the outer line beyond the balcony. As `typeA(…, 'right')` in
+ *   src/context/floor.ts does, only the entry wall moves (onto that outer line) and the balcony
+ *   wall moves (to its mirrored place near the old entry); every other wall stays where it is.
+ *   Their openings keep their offsets and swings. The living room's row part follows the two
+ *   walls, and the balcony room and slab are mirrored to the entry side.
+ * - `topBalcony` (the far-end flats): needs a room `bed2` with an exterior wall along its top
+ *   face; adds a balcony beyond that wall the room's full width, with a French door centred on it.
  */
 import { DOOR_H } from '../constants';
 import { flatOutline } from '../derive';
-import type { Opening, Plan, Room, RoomId, Slab, Vec2, Wall } from '../types';
+import type { Opening, Plan, Room, Slab, Vec2, Wall } from '../types';
 
 export interface PlaceOptions {
   /** New flat id; every id in the fragment becomes `${id}-${old id}`. */
@@ -47,7 +49,6 @@ const bbox = (poly: Vec2[]) => {
 };
 const isVertical = (w: Wall) => near(w.a.x, w.b.x);
 const isHorizontal = (w: Wall) => near(w.a.z, w.b.z);
-const wallLen = (w: Wall) => Math.hypot(w.b.x - w.a.x, w.b.z - w.a.z);
 const clone = (p: Plan): Plan => structuredClone(p);
 
 export function placeFlat(src: Plan, o: PlaceOptions): Plan {
@@ -57,7 +58,7 @@ export function placeFlat(src: Plan, o: PlaceOptions): Plan {
   if (o.topBalcony) addTopBalcony(p);
 
   const P = (s: string) => `${o.id}-${s}`;
-  const R = (s: string) => P(s) as RoomId;
+  const R = P;
   const m = (q: Vec2): Vec2 => v(q.x + o.dx, q.z + o.dz);
   const rooms: Room[] = p.rooms.map((r) => ({ ...r, id: R(r.id), poly: r.poly.map(m), flat: o.id }));
   const walls: Wall[] = p.walls.map((w) => ({ ...w, id: P(w.id), a: m(w.a), b: m(w.b) }));
@@ -88,8 +89,8 @@ function swapLivingRow(p: Plan, entryId: string): void {
   const xL = E.a.x;
   const xB = B.a.x;
   const dir = Math.sign(xB - xL);
-  // the outer wall line on the balcony side: the nearest vertical exterior wall past the balcony wall
-  // that meets the row (the rooms above and below the recess)
+  // the outer wall line on the balcony side: the nearest vertical exterior wall past the balcony
+  // wall that meets the row (the rooms above and below the recess)
   const outer = p.walls.filter(
     (w) =>
       w !== E &&
@@ -106,7 +107,8 @@ function swapLivingRow(p: Plan, entryId: string): void {
   const xB2 = mirror(xB);
   const entryFace = xL + (dir * E.thickness) / 2;
   const balcFace = xB - (dir * B.thickness) / 2;
-  const shift = xB2 + (dir * B.thickness) / 2 - entryFace;
+  const newEntrySide = xB2 + (dir * B.thickness) / 2;
+  const newBalcSide = xR - (dir * E.thickness) / 2;
   const inRow = (z: number) => z >= rowT - EPS && z <= rowB + EPS;
   const between = (x: number, a: number, b: number) => x >= Math.min(a, b) - EPS && x <= Math.max(a, b) + EPS;
 
@@ -116,63 +118,52 @@ function swapLivingRow(p: Plan, entryId: string): void {
     const b = bbox(r.poly);
     return between(mid.x, b.x0, b.x1) && between(mid.z, b.z0, b.z1);
   });
-  // horizontal walls on the row's two lines
-  const onRow = p.walls.filter((w) => w !== E && w !== B && isHorizontal(w) && (near(w.a.z, rowT) || near(w.a.z, rowB)));
-  const caps = onRow.filter((w) => {
-    const lo = Math.min(w.a.x, w.b.x);
-    const hi = Math.max(w.a.x, w.b.x);
-    // the recess caps: reach past the balcony wall towards the outer line
-    return between(xB, lo, hi) && (dir > 0 ? hi > xB + EPS : lo < xB - EPS);
-  });
   // balcony rooms and slabs: past the balcony wall, in the row
   const pastB = (poly: Vec2[]) => {
     const b = bbox(poly);
     return inRow((b.z0 + b.z1) / 2) && poly.every((q) => dir * (q.x - xB) >= -EPS);
   };
+  const balconies = p.rooms.filter((r) => r !== living && pastB(r.poly));
+  const balcSlabs = p.slabs.filter((s) => s.kind === 'balcony' && pastB(s.poly));
 
+  // the two walls move; their openings keep offsets (same direction, same z)
   E.a = v(xR, E.a.z);
   E.b = v(xR, E.b.z);
   B.a = v(xB2, B.a.z);
   B.b = v(xB2, B.b.z);
-  // openings on a moved wall keep their place (or their mirrored place on a recess cap)
-  const at = (w: Wall, q: Opening) => {
-    const l = wallLen(w);
-    return v(w.a.x + ((w.b.x - w.a.x) * q.offset) / l, w.a.z + ((w.b.z - w.a.z) * q.offset) / l);
-  };
-  const along = (w: Wall, c: Vec2) => {
-    const l = wallLen(w);
-    return ((c.x - w.a.x) * (w.b.x - w.a.x) + (c.z - w.a.z) * (w.b.z - w.a.z)) / l;
-  };
-  const move = (w: Wall, a: Vec2, b: Vec2, place: (c: Vec2) => Vec2, flipHinge: boolean) => {
-    const qs = p.openings.filter((x) => x.wallId === w.id).map((q) => ({ q, c: place(at(w, q)) }));
-    w.a = a;
-    w.b = b;
-    for (const { q, c } of qs) {
-      q.offset = along(w, c);
-      if (flipHinge && q.swing) q.swing = { ...q.swing, hinge: q.swing.hinge === 'start' ? 'end' : 'start' };
-    }
-  };
-  const clamp = (x: number) => (dir > 0 ? Math.min(Math.max(x, xL), xB2) : Math.max(Math.min(x, xL), xB2));
-  for (const w of caps) {
-    // mirrored over the recess on the entry side; ends swapped so the wall keeps its direction
-    const a = v(clamp(mirror(w.b.x)), w.b.z);
-    const b = v(clamp(mirror(w.a.x)), w.a.z);
-    move(w, a, b, (c) => v(mirror(c.x), c.z), true);
-  }
-  for (const w of onRow.filter((x) => !caps.includes(x))) {
-    // an end on the entry line now stops at the moved balcony wall; one on the old balcony line runs on to the outer line
-    const end = (q: Vec2) => (near(q.x, xL) ? v(xB2, q.z) : near(q.x, xB) ? v(xR, q.z) : q);
-    move(w, end(w.a), end(w.b), (c) => c, false);
-  }
+
   if (living) {
-    living.poly = living.poly.map((q) =>
-      near(q.x, entryFace) ? v(q.x + shift, q.z) : near(q.x, balcFace) ? v(xR - (dir * E.thickness) / 2, q.z) : q,
-    );
+    // row vertices on the entry / balcony faces follow the moved walls; a vertex on the balcony
+    // face outside the row (e.g. the open kitchen's threshold) stays, joined by a step on the row's face
+    const rowZ = living.poly.filter((q) => inRow(q.z)).map((q) => q.z);
+    const faceT = Math.min(...rowZ);
+    const faceB = Math.max(...rowZ);
+    const snap = (q: Vec2): Vec2 =>
+      !inRow(q.z) ? q : near(q.x, entryFace) ? v(newEntrySide, q.z) : near(q.x, balcFace) ? v(newBalcSide, q.z) : q;
+    const out: Vec2[] = [];
+    const n = living.poly.length;
+    for (let i = 0; i < n; i++) {
+      const q = living.poly[i]!;
+      const r = living.poly[(i + 1) % n]!;
+      const sq = snap(q);
+      const sr = snap(r);
+      out.push(sq);
+      // an edge that left its old line at one end only: step across on the row's face
+      if (near(q.x, r.x) && !near(sq.x, sr.x)) {
+        const zf = inRow(q.z) ? (r.z > q.z ? faceB : faceT) : q.z > r.z ? faceB : faceT;
+        out.push(v(sq.x, zf), v(sr.x, zf));
+      }
+    }
+    living.poly = out.filter((q, i) => {
+      const prev = out[(i + out.length - 1) % out.length]!;
+      return !(near(q.x, prev.x) && near(q.z, prev.z));
+    });
+    const shift = newEntrySide - entryFace;
     for (const ob of p.obstacles.filter((b) => b.room === living.id)) ob.poly = ob.poly.map((q) => v(q.x + shift, q.z));
   }
   const flip = (poly: Vec2[]) => poly.map((q) => v(mirror(q.x), q.z)).reverse();
-  for (const r of p.rooms) if (r !== living && pastB(r.poly)) r.poly = flip(r.poly);
-  for (const s of p.slabs) if (s.kind === 'balcony' && pastB(s.poly)) s.poly = flip(s.poly);
+  for (const r of balconies) r.poly = flip(r.poly);
+  for (const s of balcSlabs) s.poly = flip(s.poly);
 }
 
 /** Mutates p: adds the top balcony over `bed2` with its French door. */
@@ -193,7 +184,7 @@ function addTopBalcony(p: Plan): void {
   const outerFace = W.a.z - W.thickness / 2;
   const poly = rect(b.x0, outerFace - TOP_BALCONY.d, b.x1, outerFace);
   p.rooms.push({
-    id: 'balconyTop' as RoomId,
+    id: 'balconyTop',
     name: 'Balcony',
     label: { a: TOP_BALCONY.w, b: TOP_BALCONY.d },
     poly,

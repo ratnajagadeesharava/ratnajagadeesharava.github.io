@@ -26,7 +26,6 @@ const u8open = (id: string) => UNIT8.openings.find((o) => o.id === id)!;
 const toiletM = u8room('toiletM');
 const kitchen = u8room('kitchen');
 const foyer = u8room('foyer');
-const LIV_T = u8room('balcony').z0;
 const LIV_B = u8room('balcony').z1;
 const TOP = u8wall('top-bed1').a.z; // top wall centre line
 const LEFT_A = u8wall('bot-master').a.x; // the bottom and top walls start at the outer corner
@@ -59,6 +58,7 @@ function edit(f: Plan, id: string, dx: number, dz: number) {
     room: (r: string) => f.rooms.find((x) => x.id === P(r))!,
     slab: (s: string) => f.slabs.find((x) => x.id === P(s))!,
     dropWall(w: string) {
+      wall(w);
       f.walls = f.walls.filter((x) => x.id !== P(w));
       f.openings = f.openings.filter((o) => o.wallId !== P(w));
     },
@@ -83,10 +83,11 @@ type Edit = ReturnType<typeof edit>;
  * outer wall; the store and the kitchen have none.
  */
 function acrossTheCorridor(e: Edit): void {
-  // the wall over the kitchen runs from the master toilet's corner to the entry wall
-  const entryX = e.wall('left-living').a.x;
+  // the wall over the kitchen runs from the master toilet's corner to the entry wall: the stub
+  // runs on to the recess cap kept from flat 8 (which reaches the entry wall)
+  const cap = e.wall('kit-top-balc');
   const stub = e.wall('stub');
-  stub.b = { x: entryX, z: stub.b.z };
+  stub.b = { x: Math.min(cap.a.x, cap.b.x), z: stub.b.z };
   e.dropWall('tm-foyer-kit');
   // the living room is its label rectangle; the lobby reaches the kitchen
   const liv = box(e.room('living').poly);
@@ -136,7 +137,6 @@ function flat(
 export const FLAT1: Plan = flat('f1', 1, (51 - 916) * K, 0, { swapLiving: true }, (e) => {
   acrossTheCorridor(e);
   // Bedroom-II's window is on the top wall (centre x 9030): its right wall backs onto the lift
-  e.dropOpening('win-bed2');
   e.window('win-bed2', 'top-bed2', 9030 - X_T2_BED2, 1500);
   // the top ledge runs over the toilets and Bedroom-II
   e.slab('ledge-top').poly = e.rect(3420, ledgeTop.z0, 9955, ledgeTop.z1);

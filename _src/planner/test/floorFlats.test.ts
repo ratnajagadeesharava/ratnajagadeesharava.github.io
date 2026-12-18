@@ -4,6 +4,7 @@ import { UNIT8 } from '../src/plan/unit8';
 import { pointInPolygon } from '../src/plan/derive';
 import { placeFlat } from '../src/plan/floor/place';
 import { FLAT1, FLAT4, FLAT5 } from '../src/plan/floor/large';
+import FLOOR_CONTEXT from '../src/context/floor';
 
 const K = 19.05;
 const bbox = (poly: Vec2[]) => {
@@ -102,6 +103,20 @@ describe('placeFlat', () => {
       const mid = { x: (w.a.x + w.b.x) / 2, z: (w.a.z + w.b.z) / 2 };
       for (const id of ['s-living', 's-balcony']) expect(pointInPolygon(mid, room(s, id).poly), `${w.id} in ${id}`).toBe(false);
     }
+  });
+  it("swapLiving gives exactly typeA(…, 'right')'s wall segments (flat 1's place in src/context/floor.ts)", () => {
+    const s = placeFlat(UNIT8, { id: 'sw', number: 1, dx: (51 - 916) * K, dz: 0, swapLiving: true });
+    const key = (w: Wall) => {
+      const [a, b] = [w.a, w.b].map((q) => `${q.x.toFixed(1)},${q.z.toFixed(1)}`).sort();
+      return `${a} ${b} ${w.thickness}`;
+    };
+    const mine = s.walls.map(key).sort();
+    const theirs = FLOOR_CONTEXT.walls.filter((w) => w.id.startsWith('sw-')).map(key).sort();
+    expect(mine).toEqual(theirs);
+    // the kitchen stays open to the living room only where flat 8's is (STUB_R .. LIV_R)
+    const liv = room(s, 'sw-living').poly;
+    const kitTop = wall(UNIT8, 'kit-top-balc');
+    expect(pointInPolygon({ x: kitTop.a.x + 50 + (51 - 916) * K, z: kitTop.a.z }, liv)).toBe(false);
   });
   it('topBalcony adds the balcony over Bedroom-II, with a French door', () => {
     const t = placeFlat(UNIT8, { id: 't', number: 5, dx: 0, dz: 0, topBalcony: true });
@@ -202,7 +217,10 @@ describe('drawn differences from flat 8', () => {
       [FLAT4, 'f4'],
     ] as const) {
       const entry = wall(p, `${id}-left-living`);
-      expect(wall(p, `${id}-stub`).b.x).toBeCloseTo(entry.a.x);
+      // the stub runs on to flat 8's recess cap, which reaches the entry wall: one closed line
+      const cap = wall(p, `${id}-kit-top-balc`);
+      expect(wall(p, `${id}-stub`).b.x).toBeCloseTo(Math.min(cap.a.x, cap.b.x));
+      expect(Math.max(cap.a.x, cap.b.x)).toBeGreaterThanOrEqual(entry.a.x);
       expect(p.walls.some((w) => w.id === `${id}-tm-foyer-kit`)).toBe(false);
       expect(bbox(room(p, `${id}-foyer`).poly).x1).toBeCloseTo(bbox(room(p, `${id}-kitchen`).poly).x0);
     }
