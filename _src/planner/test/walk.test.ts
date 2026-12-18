@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { UNIT8 } from '../src/plan/unit8';
 import { flatOutline, pointInPolygon, wallFootprints } from '../src/plan/derive';
-import { blocked, resolveMove, walkStart, walkWorld, WALK_RADIUS } from '../src/views/walkCollision';
+import { blocked, doorInWay, resolveMove, walkStart, walkWorld, WALK_RADIUS, withSolids } from '../src/views/walkCollision';
+import { doorHinge } from '../src/fit/fronts';
+import { leafSolid } from '../src/play/doorState';
 import type { Vec2 } from '../src/plan/types';
 
 const rect = (x0: number, z0: number, x1: number, z1: number): Vec2[] => [
@@ -77,5 +79,34 @@ describe('walk collision (the flat)', () => {
     expect(blocked(p, world)).toBe(false);
     const bx1 = Math.max(...balcony.poly.map((q) => q.x));
     expect(p.x).toBeLessThanOrEqual(bx1 - WALK_RADIUS + 1);
+  });
+});
+
+describe('walking into a closed door', () => {
+  const ids = UNIT8.openings.filter((o) => o.swing).map((o) => o.id);
+  const leaves = ids.map((id) => leafSolid(UNIT8, id, 0)!.polys[0]!);
+  const base = walkWorld(
+    [...wallFootprints(UNIT8).map((w) => w.poly), ...UNIT8.obstacles.filter((o) => o.height > 0).map((o) => o.poly)],
+    flatOutline(UNIT8),
+  );
+  const world = withSolids(base, leaves);
+  const h = doorHinge(UNIT8, 'door-bed1')!;
+  // in the passage, 600 mm in front of the closed bedroom door's middle
+  const mid = { x: h.hinge.x + (h.closed.x * h.width) / 2, z: h.hinge.z + (h.closed.z * h.width) / 2 };
+  const front = { x: mid.x + h.open.x * 600, z: mid.z + h.open.z * 600 };
+  const toward = { x: -h.open.x * 1000, z: -h.open.z * 1000 };
+
+  it('stops at the leaf and says a door is in the way', () => {
+    const p = resolveMove(front, toward, world);
+    expect(doorInWay(p, toward, leaves)).toBe(true);
+  });
+
+  it('says nothing when a wall, not a door, is in the way', () => {
+    const p = resolveMove(walkStart(UNIT8).pos, { x: 0, z: 8000 }, world);
+    expect(doorInWay(p, { x: 0, z: 8000 }, leaves)).toBe(false);
+  });
+
+  it('says nothing while walking freely', () => {
+    expect(doorInWay(front, { x: h.closed.x * 100, z: h.closed.z * 100 }, leaves)).toBe(false);
   });
 });

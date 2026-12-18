@@ -128,3 +128,17 @@ export function walkStart(plan: Plan): { pos: Vec2; yaw: number } {
   const yaw = Math.atan2(-(target.x - pos.x), -(target.z - pos.z));
   return { pos, yaw };
 }
+
+/** How far ahead (mm) doorInWay looks along the attempted move. */
+const DOOR_PROBE = 30;
+
+/**
+ * True when a door leaf is what stops a move: a circle a little further along `delta` from
+ * `pos` would overlap one of `leaves`. Walk uses it to say how to open the door.
+ */
+export function doorInWay(pos: Vec2, delta: Vec2, leaves: Vec2[][], r = WALK_RADIUS): boolean {
+  const len = Math.hypot(delta.x, delta.z);
+  if (!leaves.length || len < 1e-6) return false;
+  const probe = { x: pos.x + (delta.x / len) * DOOR_PROBE, z: pos.z + (delta.z / len) * DOOR_PROBE };
+  return blocked(probe, walkWorld(leaves, []), r);
+}

@@ -14,7 +14,7 @@ import { EYE_H } from '../plan/constants';
 import { flatOutline, wallFootprints } from '../plan/derive';
 import type { Plan, Vec2 } from '../plan/types';
 import { WALK_PICK, type ViewRig, type WalkPickDetail } from './views';
-import { resolveMove, walkStart, walkWorld, withSolids } from './walkCollision';
+import { doorInWay, resolveMove, walkStart, walkWorld, withSolids } from './walkCollision';
 
 const M = 1 / 1000;
 /** Walking and hurrying speeds, mm/s. */
@@ -28,6 +28,8 @@ const STICK_R = 56;
 /** A touch that travels less than this (px) and lifts within TAP_MS is a tap: it picks a wall. */
 const TAP_PX = 8;
 const TAP_MS = 350;
+/** How long (ms) the closed-door message stays up after the last bump. */
+const DOOR_HINT_MS = 2500;
 /** Arrow keys are aliases for WASD. */
 const ALIAS: Record<string, string> = { ArrowUp: 'KeyW', ArrowLeft: 'KeyA', ArrowDown: 'KeyS', ArrowRight: 'KeyD' };
 const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', ...Object.keys(ALIAS)]);
@@ -46,6 +48,7 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
     flatOutline(plan),
   );
   let world = withSolids(base, extra);
+  let leaves = extra;
   const start = walkStart(plan);
   let pos: Vec2 = resolveMove(start.pos, { x: 0, z: 0 }, world);
 
@@ -77,8 +80,20 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
   const coarse = matchMedia('(pointer: coarse)');
   const setHint = () => {
     hint.textContent = coarse.matches
-      ? 'Left thumb moves · drag on the right to look · tap a wall to paint it'
-      : 'Click to look around · WASD to move · Shift to hurry · click a wall at the centre dot to paint it · Esc frees the mouse';
+      ? 'Left thumb moves · drag on the right to look · tap a door to open it · tap a wall to paint it'
+      : 'Click to look around · WASD to move · Shift to hurry · E opens the door ahead · click a wall at the centre dot to paint it · Esc frees the mouse';
+  };
+  /** Walking into a closed door says how to open it, for a moment (it does not open by itself). */
+  let doorHintTimer = 0;
+  const showDoorHint = () => {
+    hint.textContent = coarse.matches ? 'Closed door — tap it to open it' : 'Closed door — press E, or click it at the centre dot, to open it';
+    hint.hidden = false;
+    clearTimeout(doorHintTimer);
+    doorHintTimer = window.setTimeout(() => {
+      setHint();
+      // the usual hint is only up while the mouse is free
+      hint.hidden = look.isLocked || (coarse.matches && (stick !== null || drag !== null));
+    }, DOOR_HINT_MS);
   };
   /** Asks the Paint section's picker for the wall at a point (null: the centre dot). */
   const pick = (at: WalkPickDetail) =>
@@ -222,6 +237,7 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
     const step = speed * dt;
     const delta = { x: (fwd.x * f - fwd.z * s) * step, z: (fwd.z * f + fwd.x * s) * step };
     const next = resolveMove(pos, delta, world);
+    if (Math.hypot(next.x - pos.x, next.z - pos.z) < step / 2 && doorInWay(next, delta, leaves)) showDoorHint();
     if (next.x === pos.x && next.z === pos.z) return;
     pos = next;
     place();
@@ -245,6 +261,7 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
         window.addEventListener('blur', onBlur);
       } else {
         if (look.isLocked) look.unlock();
+        clearTimeout(doorHintTimer);
         keys.clear();
         stick = null;
         drag = null;
@@ -264,6 +281,7 @@ export function createWalk(host: HTMLElement, plan: Plan, requestRender: () => v
     controls,
     setSolids(polys) {
       world = withSolids(base, polys);
+      leaves = polys;
     },
     resize(w, h) {
       cam.aspect = w / Math.max(1, h);
