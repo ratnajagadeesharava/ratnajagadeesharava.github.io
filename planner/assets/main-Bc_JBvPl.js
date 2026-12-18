@@ -1,1 +1,0 @@
-import{t as e,v as t}from"./main-DmEsV7B8.js";e(t,{layoutsFooter:function(){let e=document.createElement(`p`);e.className=`hint page-link`;let t=document.createElement(`a`);return t.href=`/planner/f006/`,t.textContent=`F006 →`,e.append(t),e}});
