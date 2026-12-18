@@ -415,6 +415,33 @@ describe.each(smallCases)('flat $number (smaller)', (c) => {
 });
 
 describe('the smaller flats as drawn', () => {
+  it('service ledges and the utility window follow their drawn outlines', () => {
+    // mm from Bedroom-I's inner left face, read off the drawing's outlines (px x 19.05 - 115)
+    const ledges: Record<string, { top: [number, number] }> = {
+      f2: { top: [3866, 8391] },
+      f3: { top: [3866, 8391] },
+      f6: { top: [1066, 5829] },
+      f7: { top: [1066, 5829] },
+    };
+    for (const p of [FLAT2, FLAT3, FLAT6, FLAT7]) {
+      const id = p.flats[0]!.id;
+      const x0 = bbox(room(p, `${id}-bed1`).poly).x0;
+      const top = bbox(p.slabs.find((s) => s.id === `${id}-ledge-top`)!.poly);
+      const bot = bbox(p.slabs.find((s) => s.id === `${id}-ledge-bottom`)!.poly);
+      expect(top.x0 - x0, `${id} top`).toBeCloseTo(ledges[id]!.top[0], -2);
+      expect(top.x1 - x0, `${id} top`).toBeCloseTo(ledges[id]!.top[1], -2);
+      // the bottom ledge starts under the master bedroom at px 103 (not further left) and ends at px 332
+      expect(Math.abs(bot.x0 - x0 - 1847), `${id} bottom`).toBeLessThan(40);
+      expect(Math.abs(bot.x1 - x0 - 6210), `${id} bottom`).toBeLessThan(40);
+      // the utility window: 2600, from the kitchen/utility wall's face to px 469 (drawn about 2630)
+      const w = opening(p, `${id}-win-utility`);
+      expect(w.width).toBe(2600);
+      const u = bbox(room(p, `${id}-utility`).poly);
+      const c = openingAt(p, w);
+      expect(c.x - w.width / 2).toBeGreaterThanOrEqual(u.x0 - 1);
+      expect(Math.abs(c.x + w.width / 2 - x0 - (469 * 19.05 - 115)), `${id} utility window end`).toBeLessThan(40);
+    }
+  });
   it('flats 6 and 7 are the same flat, one above the other', () => {
     const dz = ctxZ(778.5) - ctxZ(1453.5);
     expect(FLAT6.walls).toHaveLength(FLAT7.walls.length);

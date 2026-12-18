@@ -225,7 +225,8 @@ function trace(side: Side): Plan {
   door('door-toiletM', mbrTm, 415, DOOR_TOILET, 'start', 'toiletM');
   door('door-utility', kitUtil, 386.5, DOOR_UTILITY, 'start', 'utility');
   win('win-kitchen-utility', kitUtil, 450, 900);
-  win('win-utility', botUtility, 400, 2400);
+  // the drawn gap runs from the kitchen/utility wall's face (px 332.5 with a real wall) to px 469: 2600
+  win('win-utility', botUtility, 400.75, 2600);
   if (east) {
     door('door-bed1', bed1DoorWall, 139.5, DOOR_BED, 'end', 'bed1');
     door('door-bed2', livTopE, 338, DOOR_BED, 'start', 'bed2');
@@ -275,8 +276,9 @@ function trace(side: Side): Plan {
 
   // ---- slabs -----------------------------------------------------------------------------------
   slabs.push({ id: 'balcony', kind: 'balcony', poly: rect(balX0, zLT + cT, balX1, zLB - cT) });
-  const ledgeT = east ? [62, 314] : [207, 447];
-  const ledgeB = east ? [68, 334] : [101, 332];
+  // the ledges' drawn outlines (px, relative): the bottom one is the same in both columns
+  const ledgeT = east ? [62, 312] : [209, 446.5];
+  const ledgeB = [103, 332];
   slabs.push({ id: 'ledge-top', kind: 'ledge', poly: rect(px(ledgeT[0]!), px(-39.5), px(ledgeT[1]!), zT - cE) });
   slabs.push({ id: 'ledge-bottom', kind: 'ledge', poly: rect(px(ledgeB[0]!), zB + cE, px(ledgeB[1]!), px(548.5)) });
 
